@@ -76,3 +76,63 @@ fn failed_transaction_leaves_no_phantom_activity() {
     assert!(db::history(&conn, None, false, 100).unwrap().is_empty());
     assert!(db::load(&conn).unwrap().tasks.is_empty());
 }
+
+#[test]
+fn blocks_require_ownership_survive_undo_and_end_on_handoff() {
+    let mut conn = db::open_in_memory().unwrap();
+    let mut store = Store::new(db::load(&conn).unwrap(), Box::new(SystemClock));
+    let id = store.create_task(View::Inbox, "Revisão").unwrap();
+    assert_eq!(store.set_blocked(id, "a", Some("motivo")), Err(DomainError::NotClaimed(id)));
+    store.set_claim(id, "a", true).unwrap();
+    assert!(matches!(store.set_blocked(id, "b", None), Err(DomainError::Claimed(_, _))));
+    assert_eq!(store.set_blocked(id, "a", Some(" ")), Err(DomainError::EmptyReason));
+    store.set_blocked(id, "a", Some(" Falta acesso ")).unwrap();
+    store.set_blocked(id, "a", Some("Falta acesso")).unwrap();
+    db::apply_as(&mut conn, &store.take_ops(), "a").unwrap();
+    let blocked = db::load(&conn).unwrap();
+    assert_eq!(blocked.tasks[0].blocked_reason.as_deref(), Some("Falta acesso"));
+    let mut store = Store::new(blocked, Box::new(SystemClock));
+    store.toggle_complete(id).unwrap();
+    assert!(store.task(id).unwrap().blocked_reason.is_none());
+    assert!(store.undo());
+    assert_eq!(store.task(id).unwrap().blocked_reason.as_deref(), Some("Falta acesso"));
+    db::apply_all(&mut conn, &store.take_ops()).unwrap();
+    store.set_claim(id, "a", false).unwrap();
+    db::apply_as(&mut conn, &store.take_ops(), "a").unwrap();
+    assert!(db::load(&conn).unwrap().tasks[0].blocked_reason.is_none());
+    let events = db::history(&conn, Some(id), false, 10).unwrap();
+    assert_eq!(
+        events.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
+        ["released", "reopened", "completed", "blocked", "started", "created"]
+    );
+    assert_eq!(events[3].message.as_deref(), Some("Falta acesso"));
+}
+
+#[test]
+fn migration_from_v3_retains_progress_and_hides_old_messages_after_reclaim() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ray-task.db");
+    let old = db::Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("../src/migrations/001_init.sql")).unwrap();
+    old.execute_batch(include_str!("../src/migrations/002_settings.sql")).unwrap();
+    old.execute_batch(include_str!("../src/migrations/003_activity.sql")).unwrap();
+    old.execute_batch(
+        "PRAGMA user_version=3;
+        INSERT INTO tasks(id,title,sort_order,created_at,updated_at) VALUES (1,'Legacy',1,'2026-12-01T13:00:00Z','2026-12-01T13:00:00Z');
+        UPDATE tasks SET claimed_by='a';
+        INSERT INTO activity(task_id,title,kind,agent,message) VALUES (1,'Legacy','progress','a','Etapa 1');",
+    )
+    .unwrap();
+    drop(old);
+    let mut conn = db::open(&path).unwrap();
+    let backup = db::Connection::open(path.with_extension("db.bak")).unwrap();
+    assert_eq!(backup.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+    let snapshot = db::load(&conn).unwrap();
+    assert_eq!(snapshot.tasks[0].latest_progress.as_deref(), Some("Etapa 1"));
+    let mut store = Store::new(snapshot, Box::new(SystemClock));
+    store.set_claim(1, "a", false).unwrap();
+    store.set_claim(1, "a", true).unwrap();
+    db::apply_as(&mut conn, &store.take_ops(), "a").unwrap();
+    assert!(db::load(&conn).unwrap().tasks[0].latest_progress.is_none());
+    assert_eq!(db::history(&conn, Some(1), false, 10).unwrap()[2].message.as_deref(), Some("Etapa 1"));
+}

@@ -42,6 +42,8 @@ pub struct Row {
     pub group_header: String,
     pub group_sub: String,
     pub meta: String,
+    pub progress: String,
+    pub blocked: bool,
     pub tone: Tone,
     pub project_name: String,
     pub project_color: String,
@@ -320,7 +322,8 @@ impl Controller {
             if !meta.is_empty() {
                 meta.push_str(" · ");
             }
-            meta.push_str(&format!("Em andamento · {owner}"));
+            let status = if task.blocked_reason.is_some() { "Bloqueada" } else { "Em andamento" };
+            meta.push_str(&format!("{status} · {}", present::agent_name(owner)));
         }
         let (time_label, time_tone) = present::time_label(task.due, now);
         let (date_label, date_tone) = match task.due {
@@ -338,6 +341,8 @@ impl Controller {
             group_header: group.0,
             group_sub: group.1,
             meta,
+            blocked: task.blocked_reason.is_some(),
+            progress: present::progress(task),
             tone,
             project_name: project.map(|p| p.name.clone()).unwrap_or_else(|| "Entrada".into()),
             project_color: project.map(|p| p.color.clone()).unwrap_or_else(|| INBOX_COLOR.into()),
@@ -538,6 +543,11 @@ impl Controller {
 
     pub fn set_theme(&mut self, theme: ThemeMode) {
         self.store.set_theme(theme);
+        self.flush();
+    }
+
+    pub fn set_agent_notifications(&mut self, on: bool) {
+        self.store.set_agent_notifications(on);
         self.flush();
     }
 

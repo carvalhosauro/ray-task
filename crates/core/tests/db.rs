@@ -23,6 +23,8 @@ fn task(id: i64, project_id: Option<i64>) -> Task {
         due: None,
         completed_at: None,
         claimed_by: None,
+        blocked_reason: None,
+        latest_progress: None,
         sort_order: id,
         created_at: ts("2026-10-01 09:00"),
         updated_at: ts("2026-10-01 09:00"),
@@ -171,6 +173,7 @@ fn settings_roundtrip() {
     let mut conn = db::open_in_memory().unwrap();
     let mut store = Store::new(Snapshot::default(), Box::new(FixedClock::at("2026-10-06 10:00")));
     store.set_theme(ThemeMode::Dark);
+    store.set_agent_notifications(true);
     store.set_update_check(false);
     store.mark_update_checked();
     store.dismiss_update("0.2.0".into());
@@ -180,6 +183,7 @@ fn settings_roundtrip() {
         snap.settings,
         Settings {
             theme: ThemeMode::Dark,
+            agent_notifications: true,
             update_check: false,
             update_last_check: Some(ts("2026-10-06 10:00")),
             update_dismissed: Some("0.2.0".into()),

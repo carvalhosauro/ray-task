@@ -1,7 +1,15 @@
-import { ProjectChoice, CalCell, TagKey, HelpItem } from "types.slint";
+import { ProjectChoice, CalCell, TagKey, HelpItem, ActivityItem } from "types.slint";
 
 export global Actions {
     callback agent-request();
+    // -1 fechado, 0 todas as tarefas, ID positivo para o histórico de uma tarefa.
+    callback show-activity(int);
+    in property <int> activity-id: -1;
+    in property <string> activity-title;
+    in property <string> activity-error;
+    in property <[ActivityItem]> activity-rows;
+    in-out property <int> activity-scroll;
+    callback set-agent-notifications(bool);
     // navegação
     callback select-nav(int);
     callback open-settings();
@@ -82,6 +90,7 @@ export global Actions {
 // Estado das configurações e do aviso de atualização (preenchido pelo Rust).
 export global Prefs {
     in property <int> theme-mode;
+    in property <bool> agent-notifications;
     in property <bool> update-check: true;
     in property <string> version;
     in property <string> update-status;

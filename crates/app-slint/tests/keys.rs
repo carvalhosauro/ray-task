@@ -10,7 +10,8 @@ fn chord(s: &str) -> Chord {
 #[test]
 fn keymap_has_every_global_shortcut() {
     let map = keymap();
-    assert_eq!(map.chords().count(), 24);
+    assert_eq!(map.chords().count(), 25);
+    assert_eq!(map.lookup(&chord("Ctrl+H")), Some(&KeyAction::Activity));
     assert_eq!(map.lookup(&chord("Ctrl+,")), Some(&KeyAction::OpenSettings));
     assert_eq!(map.lookup(&chord("F1")), Some(&KeyAction::ToggleHelp));
     assert_eq!(map.lookup(&chord("?")), Some(&KeyAction::ToggleHelp));

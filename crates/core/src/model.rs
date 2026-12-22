@@ -42,6 +42,9 @@ pub struct Task {
     pub due: Option<Due>,
     pub completed_at: Option<DateTime<Utc>>,
     pub claimed_by: Option<String>,
+    pub blocked_reason: Option<String>,
+    /// Projeção do histórico durante a reserva atual, não é gravada com a tarefa.
+    pub latest_progress: Option<String>,
     pub sort_order: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -66,6 +69,7 @@ pub struct Snapshot {
 }
 
 pub const SETTING_THEME: &str = "theme";
+pub const SETTING_AGENT_NOTIFICATIONS: &str = "agent_notifications";
 pub const SETTING_UPDATE_CHECK: &str = "update_check";
 pub const SETTING_UPDATE_LAST_CHECK: &str = "update_last_check";
 pub const SETTING_UPDATE_DISMISSED: &str = "update_dismissed";
@@ -96,6 +100,7 @@ impl ThemeMode {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub theme: ThemeMode,
+    pub agent_notifications: bool,
     pub update_check: bool,
     /// Última verificação de atualização que deu certo.
     pub update_last_check: Option<DateTime<Utc>>,
@@ -105,7 +110,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: ThemeMode::System, update_check: true, update_last_check: None, update_dismissed: None }
+        Self { theme: ThemeMode::System, agent_notifications: false, update_check: true, update_last_check: None, update_dismissed: None }
     }
 }
 
@@ -115,11 +120,16 @@ impl Settings {
     pub fn apply(&mut self, key: &str, value: &str) -> Result<(), String> {
         match key {
             SETTING_THEME => self.theme = ThemeMode::parse(value).ok_or_else(|| format!("tema '{value}'"))?,
-            SETTING_UPDATE_CHECK => {
-                self.update_check = match value {
+            SETTING_UPDATE_CHECK | SETTING_AGENT_NOTIFICATIONS => {
+                let enabled = match value {
                     "1" => true,
                     "0" => false,
                     _ => return Err(format!("booleano '{value}'")),
+                };
+                if key == SETTING_UPDATE_CHECK {
+                    self.update_check = enabled;
+                } else {
+                    self.agent_notifications = enabled;
                 }
             }
             SETTING_UPDATE_LAST_CHECK => {

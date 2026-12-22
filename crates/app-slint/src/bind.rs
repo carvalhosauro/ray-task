@@ -8,6 +8,7 @@ use ray_core::writer::WriterEvent;
 use ray_core::{DomainError, TaskId, ThemeMode, View};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
+use crate::agent::Change;
 use crate::controller::{Controller, Nav, NavRow, Page, QuickDate, Row};
 use crate::keys::{self, KeyAction};
 use crate::update::{self, UpdateError};
@@ -75,8 +76,44 @@ impl Binding {
         let inbox = crate::agent::Inbox::new(db);
         let s = self.shared.clone();
         let Some(ui) = s.ui.upgrade() else { return };
+        let history = writer.clone();
+        let weak = ui.as_weak();
+        ui.global::<Actions>().on_show_activity(move |id| {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_focus_root();
+                crate::activity::show(&ui, &history, id);
+            }
+        });
         ui.global::<Actions>().on_agent_request(move || match inbox.poll(&writer, |id| s.ctrl.borrow().is_deleting(id)) {
-            Ok(Some(task)) => update(&s, |c| c.accept_agent_task(task)),
+            Ok(Some(change)) => {
+                let id = match change {
+                    Change::Task(task) => {
+                        let id = task.id;
+                        if s.ctrl.borrow().store.settings().agent_notifications {
+                            crate::notifications::notify(&task);
+                        }
+                        update(&s, |c| c.accept_agent_task(task));
+                        id
+                    }
+                    Change::Progress(id, message) => {
+                        // Uma anotação não altera a ordem, as contagens ou o filtro da lista.
+                        s.ctrl.borrow_mut().store.accept_progress(id, message);
+                        if let Some((index, mut row)) = s.tasks.iter().enumerate().find(|(_, r)| i64::from(r.id) == id) {
+                            if let Some(task) = s.ctrl.borrow().store.task(id) {
+                                row.progress = crate::present::progress(task).into();
+                                s.tasks.set_row_data(index, row);
+                            }
+                        }
+                        id
+                    }
+                };
+                if let Some(ui) = s.ui.upgrade() {
+                    let showing = ui.global::<Actions>().get_activity_id();
+                    if showing == 0 || i64::from(showing) == id {
+                        crate::activity::show(&ui, &writer, showing);
+                    }
+                }
+            }
             Ok(None) => {}
             Err(e) => tracing::warn!(%e, "comando de agente"),
         });
@@ -204,6 +241,8 @@ fn task_item(r: Row) -> TaskItem {
         group_header: r.group_header.into(),
         group_sub: r.group_sub.into(),
         meta: r.meta.into(),
+        blocked: r.blocked,
+        progress: r.progress.into(),
         tone: r.tone.as_int(),
         project_name: r.project_name.into(),
         project_color: hex(&r.project_color),
@@ -233,6 +272,7 @@ pub(crate) fn refresh(s: &Shared) {
     let prefs = ui.global::<Prefs>();
     prefs.set_theme_mode(theme_int(settings.theme));
     prefs.set_update_check(settings.update_check);
+    prefs.set_agent_notifications(settings.agent_notifications);
     prefs.set_update_status(c.check_status_text().into());
     match c.update_notice() {
         Some(release) => {
@@ -418,6 +458,10 @@ fn wire_settings(ui: &AppWindow, s: &Rc<Shared>) {
     {
         let s = s.clone();
         actions.on_set_theme(move |n| update(&s, |c| c.set_theme(theme_from_int(n))));
+    }
+    {
+        let s = s.clone();
+        actions.on_set_agent_notifications(move |on| update(&s, |c| c.set_agent_notifications(on)));
     }
     {
         let s = s.clone();
@@ -915,10 +959,19 @@ fn wire_keyboard(ui: &AppWindow, s: &Rc<Shared>) {
             else {
                 return false;
             };
+            let actions = ui.global::<Actions>();
+            if actions.get_activity_id() >= 0 {
+                match action {
+                    KeyAction::Activity | KeyAction::Escape => actions.invoke_escape(),
+                    KeyAction::MoveSelection(delta) => actions.set_activity_scroll(delta * (1 + actions.get_activity_scroll().abs())),
+                    _ => {}
+                }
+                return true;
+            }
             // Atalho conhecido mas bloqueado (configurações/overlay abertos): consome sem agir.
             let allowed = s.ctrl.borrow().key_allowed(action);
-            if allowed {
-                run_key_action(&ui.global::<Actions>(), action);
+            if allowed && !(action == KeyAction::Activity && dialog_open(&s)) {
+                run_key_action(&ui, action);
             }
             true
         });
@@ -936,6 +989,15 @@ fn wire_keyboard(ui: &AppWindow, s: &Rc<Shared>) {
     {
         let s = s.clone();
         actions.on_escape(move || {
+            if let Some(ui) = s.ui.upgrade() {
+                let actions = ui.global::<Actions>();
+                if actions.get_activity_id() >= 0 {
+                    actions.set_activity_id(-1);
+                    actions.set_activity_rows(ModelRc::default());
+                    ui.invoke_focus_root();
+                    return;
+                }
+            }
             // O overlay fica por cima de tudo, inclusive de um diálogo: fecha primeiro.
             if s.ctrl.borrow().help_open {
                 update(&s, |c| c.escape());
@@ -1084,7 +1146,8 @@ fn sync_tag_list(s: &Shared, id: i32, query: &str) {
 }
 
 /// Dispara o mesmo callback que o markup chamava antes: os handlers não mudam.
-fn run_key_action(actions: &Actions<'_>, action: KeyAction) {
+fn run_key_action(ui: &AppWindow, action: KeyAction) {
+    let actions = ui.global::<Actions>();
     match action {
         KeyAction::NewTask => actions.invoke_new_task(),
         KeyAction::NewProject => actions.invoke_new_project(),
@@ -1098,6 +1161,10 @@ fn run_key_action(actions: &Actions<'_>, action: KeyAction) {
         KeyAction::Undo => actions.invoke_undo(),
         KeyAction::SelectNav(index) => actions.invoke_select_nav(index as i32),
         KeyAction::ToggleFilter => actions.invoke_toggle_filter(),
+        KeyAction::Activity => {
+            let id = ui.get_expanded_id();
+            actions.invoke_show_activity(if id > 0 { id } else { ui.get_selected_id().max(0) });
+        }
         KeyAction::OpenSettings => actions.invoke_open_settings(),
         KeyAction::ToggleHelp => actions.invoke_toggle_help(),
     }

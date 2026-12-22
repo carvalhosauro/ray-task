@@ -6,6 +6,10 @@ pub enum DomainError {
     AlreadyDone(TaskId),
     #[error("Tarefa {0} está em andamento com {1}.")]
     Claimed(TaskId, String),
+    #[error("Assuma a tarefa {0} antes de alterar o bloqueio.")]
+    NotClaimed(TaskId),
+    #[error("Informe o motivo do bloqueio.")]
+    EmptyReason,
     #[error("O título não pode ficar vazio.")]
     EmptyTitle,
     #[error("O nome não pode ficar vazio.")]

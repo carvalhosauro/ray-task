@@ -20,8 +20,12 @@ pub enum DbError {
     TooNew { found: i64, supported: i64 },
 }
 
-const MIGRATIONS: &[&str] =
-    &[include_str!("migrations/001_init.sql"), include_str!("migrations/002_settings.sql"), include_str!("migrations/003_activity.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/001_init.sql"),
+    include_str!("migrations/002_settings.sql"),
+    include_str!("migrations/003_activity.sql"),
+    include_str!("migrations/004_agent_status.sql"),
+];
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// Abre (criando pastas e arquivo se preciso), faz backup se houver migration pendente e migra.
@@ -156,7 +160,11 @@ fn load_tasks(conn: &Connection, snap: &mut Snapshot, id: Option<TaskId>) -> Res
     }
 
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, project_id, title, notes, due_date, due_time, completed_at, sort_order, created_at, updated_at, claimed_by
+        "SELECT id, project_id, title, notes, due_date, due_time, completed_at, sort_order, created_at, updated_at, claimed_by, blocked_reason,
+         CASE WHEN claimed_by IS NOT NULL THEN (
+             SELECT CASE WHEN kind='progress' AND agent=tasks.claimed_by THEN message END
+             FROM activity WHERE task_id=tasks.id AND kind IN ('started', 'progress') ORDER BY id DESC LIMIT 1
+         ) END
          FROM tasks {task_where} ORDER BY sort_order, id",
     ))?;
     let rows = stmt.query_map(rusqlite::params_from_iter(id), |r| {
@@ -172,10 +180,26 @@ fn load_tasks(conn: &Connection, snap: &mut Snapshot, id: Option<TaskId>) -> Res
             r.get::<_, String>(8)?,
             r.get::<_, String>(9)?,
             r.get::<_, Option<String>>(10)?,
+            r.get::<_, Option<String>>(11)?,
+            r.get::<_, Option<String>>(12)?,
         ))
     })?;
     for row in rows {
-        let (id, project_id, title, notes, due_date, due_time, completed_at, sort_order, created_at, updated_at, claimed_by) = row?;
+        let (
+            id,
+            project_id,
+            title,
+            notes,
+            due_date,
+            due_time,
+            completed_at,
+            sort_order,
+            created_at,
+            updated_at,
+            claimed_by,
+            blocked_reason,
+            latest_progress,
+        ) = row?;
         let due = match due_date {
             Some(date) => Some(Due { date: parse_date(&date)?, time: due_time.as_deref().map(parse_time).transpose()? }),
             None => None,
@@ -188,6 +212,8 @@ fn load_tasks(conn: &Connection, snap: &mut Snapshot, id: Option<TaskId>) -> Res
             due,
             completed_at: completed_at.as_deref().map(parse_utc).transpose()?,
             claimed_by,
+            blocked_reason,
+            latest_progress,
             sort_order,
             created_at: parse_utc(&created_at)?,
             updated_at: parse_utc(&updated_at)?,
@@ -240,12 +266,12 @@ fn apply_in(tx: &Transaction, op: &WriteOp) -> Result<(), DbError> {
         }
         WriteOp::UpsertTask(t) => {
             tx.execute(
-                "INSERT INTO tasks (id, project_id, title, notes, due_date, due_time, completed_at, sort_order, created_at, updated_at, claimed_by)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                "INSERT INTO tasks (id, project_id, title, notes, due_date, due_time, completed_at, sort_order, created_at, updated_at, claimed_by, blocked_reason)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(id) DO UPDATE SET
                    project_id = excluded.project_id, title = excluded.title, notes = excluded.notes,
                    due_date = excluded.due_date, due_time = excluded.due_time, completed_at = excluded.completed_at,
-                   sort_order = excluded.sort_order, updated_at = excluded.updated_at, claimed_by = excluded.claimed_by",
+                   sort_order = excluded.sort_order, updated_at = excluded.updated_at, claimed_by = excluded.claimed_by, blocked_reason = excluded.blocked_reason",
                 params![
                     t.id,
                     t.project_id,
@@ -258,6 +284,7 @@ fn apply_in(tx: &Transaction, op: &WriteOp) -> Result<(), DbError> {
                     fmt_utc(&t.created_at),
                     fmt_utc(&t.updated_at),
                     t.claimed_by,
+                    t.blocked_reason,
                 ],
             )?;
             tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [t.id])?;
@@ -316,6 +343,15 @@ pub struct Event {
     pub message: Option<String>,
     pub commit: Option<String>,
     pub files_json: String,
+    pub branch: Option<String>,
+    pub pr: Option<String>,
+}
+
+#[derive(Default)]
+pub struct GitRefs<'a> {
+    pub commit: Option<&'a str>,
+    pub branch: Option<&'a str>,
+    pub pr: Option<&'a str>,
 }
 
 pub fn log_progress(
@@ -326,10 +362,21 @@ pub fn log_progress(
     commit: Option<&str>,
     files_json: &str,
 ) -> Result<(), DbError> {
+    log_progress_with_refs(conn, id, agent, message, GitRefs { commit, ..GitRefs::default() }, files_json)
+}
+
+pub fn log_progress_with_refs(
+    conn: &Connection,
+    id: TaskId,
+    agent: &str,
+    message: &str,
+    refs: GitRefs<'_>,
+    files_json: &str,
+) -> Result<(), DbError> {
     let inserted = conn.execute(
-        "INSERT INTO activity(task_id,title,kind,agent,message,commit_ref,files)
-         SELECT id,title,'progress',?2,?3,?4,?5 FROM tasks WHERE id=?1 AND (claimed_by IS NULL OR claimed_by=?2)",
-        params![id, agent, message, commit, files_json],
+        "INSERT INTO activity(task_id,title,kind,agent,message,commit_ref,files,branch,pr)
+         SELECT id,title,'progress',?2,?3,?4,?5,?6,?7 FROM tasks WHERE id=?1 AND (claimed_by IS NULL OR claimed_by=?2)",
+        params![id, agent, message, refs.commit, files_json, refs.branch, refs.pr],
     )?;
     if inserted == 0 {
         return Err(DbError::Sqlite(rusqlite::Error::QueryReturnedNoRows));
@@ -339,7 +386,7 @@ pub fn log_progress(
 
 pub fn history(conn: &Connection, id: Option<TaskId>, today: bool, limit: i64) -> Result<Vec<Event>, DbError> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT id,task_id,title,kind,agent,at,message,commit_ref,files FROM activity
+        "SELECT id,task_id,title,kind,agent,at,message,commit_ref,files,branch,pr FROM activity
          WHERE {filter} (NOT ?2 OR date(at,'localtime')=date('now','localtime'))
          ORDER BY id DESC LIMIT ?3",
         filter = if id.is_some() { "task_id=?1 AND" } else { "" }
@@ -355,6 +402,8 @@ pub fn history(conn: &Connection, id: Option<TaskId>, today: bool, limit: i64) -
             message: row.get(6)?,
             commit: row.get(7)?,
             files_json: row.get(8)?,
+            branch: row.get(9)?,
+            pr: row.get(10)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

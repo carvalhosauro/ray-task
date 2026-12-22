@@ -9,10 +9,11 @@ import { Icon, IconButton, Dialog, DialogButton, MenuPanel } from "components.sl
 import { Sidebar } from "sidebar.slint";
 import { TaskRow } from "task_row.slint";
 import { SettingsPage } from "settings.slint";
+import { ActivityOverlay } from "activity.slint";
 import { HelpOverlay } from "help.slint";
 export { Actions, Picker, Prefs } from "globals.slint";
 export { Theme } from "theme.slint";
-export { TagChip, NavItem, TaskItem, CalCell, ProjectChoice, HelpItem } from "types.slint";
+export { TagChip, NavItem, TaskItem, CalCell, ProjectChoice, HelpItem, ActivityItem } from "types.slint";
 
 component NewTaskRow inherits Rectangle {
     height: 44px;
@@ -287,6 +288,14 @@ export component AppWindow inherits Window {
                                     Text { text: root.view-subtitle; font-size: 13px; color: Theme.sub; }
                                 }
                                 Rectangle { horizontal-stretch: 1; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        icon: @image-url("icons/clock.svg");
+                                        label: "Atividade recente (Ctrl+H)";
+                                        clicked => { Actions.show-activity(0); }
+                                    }
+                                }
                                 if root.filter-visible : VerticalLayout {
                                     alignment: center;
                                     FilterField { }
@@ -437,6 +446,7 @@ export component AppWindow inherits Window {
         }
 
         if root.help-open : HelpOverlay { }
+        if Actions.activity-id >= 0 : ActivityOverlay { }
     }
 
     // Sugestões do campo de tag, por cima de tudo (fora do FocusScope: o foco fica no campo).

@@ -13,7 +13,10 @@ export RAY_TASK_DATA_DIR="$(mktemp -d)"
 export RAY_TASK_AGENT=codex-backend
 ray-task add "Implement authentication" --json
 ray-task start 1 --json
-ray-task log 1 "Added a login test" --file tests/login.rs --commit abc123 --json
+ray-task log 1 "Added a login test" --file tests/login.rs --commit abc123 --branch feat/login --pr "#42" --json
+ray-task block 1 "Waiting for review" --json
+ray-task context 1 --json
+ray-task unblock 1 --json
 ray-task complete 1 --json
 ray-task history 1 --today --json
 ```
@@ -29,23 +32,54 @@ Append `--json` to a task command to get a JSON object on stdout. Failures retur
 | `projects` | `ray_task_projects` | `projects` array of project IDs and names |
 | `list [--project NAME_OR_ID] [--status STATUS]` | `ray_task_list` | `tasks` array, including completed tasks by default |
 | `get ID` | `ray_task_get` | Task with notes, dates, project, owner and tag IDs |
+| `context ID [--limit N]` | `ray_task_context` | Current `task` and newest `events` for it, 20 by default, up to 1,000 |
 | `add TITLE [--project NAME_OR_ID]` | `ray_task_add` | New task in the inbox or an existing project |
 | `start ID` | `ray_task_start` | Task claimed by the caller |
+| `block ID REASON` | `ray_task_block` | Keeps your claim and records why the task is blocked |
+| `unblock ID` | `ray_task_unblock` | Clears the reason and returns your task to `in_progress` |
 | `release ID` | `ray_task_release` | Task available to another agent |
 | `complete ID` | `ray_task_complete` | Completed task with the claim cleared |
 | `reopen ID` | `ray_task_reopen` | Open task |
-| `log ID MESSAGE [--file PATH]... [--commit REF]` | `ray_task_log` | Progress entry, separate from the task's notes |
+| `log ID MESSAGE [--git or --repo DIR] [--file PATH]... [--branch NAME] [--pr REF] [--commit REF]` | `ray_task_log` | Progress entry, separate from the task's notes |
 | `history [ID] [--today] [--limit N]` | `ray_task_history` | `events` array, newest first, 100 by default, up to 1,000 |
 
-The status filter accepts `open`, `in_progress`, `done` or `all`. Open tasks are available to claim. Project names are case insensitive. Use the numeric ID if a name is ambiguous. History uses UTC timestamps and `--today` uses the computer's local day.
+The status filter accepts `open`, `in_progress`, `blocked`, `done` or `all`. Open tasks are available to claim. Project names are case insensitive. Use the numeric ID if a name is ambiguous. History uses UTC timestamps and `--today` uses the computer's local day.
+
+## Desktop activity
+
+The clock in the list header opens the latest 100 events across all tasks, including completed and deleted items. Select a task title in the feed to see its history. Press `Ctrl+H` to show activity for the expanded or selected task, or the full feed if nothing is selected. Use the arrow keys to scroll and `Esc` to close. The desktop displays local time.
+
+While a task is claimed, the list shows its owner's latest progress or the current reason for a block. A new claim starts with a clean summary. Earlier progress remains in the history. Only the owner can block or unblock the task. Releasing or completing clears the block.
+
+Enable **Configurações → Agentes → Notificações de agentes** for desktop notifications on blocks and completions from the CLI or MCP. These are off by default. Alerts include the task title and require the app to be open. Delivery depends on the system's notification settings and the availability of `notify-send` on Linux, `osascript` on macOS or Windows PowerShell on Windows.
 
 ## Working with other agents
 
 1. Choose a stable, distinct name for each worker. Pass `--agent NAME` on writes, set the MCP `agent` argument or use `RAY_TASK_AGENT`. Explicit names take precedence. The fallback is `cli` or the MCP client's name.
 2. Check `list --status open` and call `start` before beginning work. If another agent holds the claim, pick a different task. Repeating `start` as the same owner is safe.
-3. Use `log` for milestones or handoff notes. The file and commit fields store the text supplied by the caller. ray-task never opens the referenced files or runs Git.
-4. Finish with `complete` or use `release` for a handoff. Claims persist across restarts. To recover an abandoned claim, release it using its recorded name. Desktop users can always complete tasks.
-5. On a timeout, check `history` before repeating a write. Repeating `add` or `log` can create duplicates. Reads show the last committed database state.
+3. Use `log` for milestones or handoff notes. Pass `files` as a list of paths, and `branch`, `pr` and `commit` as strings. You can also [capture Git references](#capture-git-references) with the optional `repo` argument.
+4. Call `block` with a `reason` when a decision is pending. At the start of the next session, read `context` and call `unblock` when ready to resume.
+5. Finish with `complete` or use `release` for a handoff. Claims persist across restarts. To recover an abandoned claim, release it using its recorded name. Desktop users can always complete tasks.
+6. On a timeout, check `history` before repeating a write. Repeating `add` or `log` can create duplicates. Reads show the last committed database state.
+
+## Capture Git references
+
+Run the first command inside your working tree or use the second from another directory.
+
+```sh
+ray-task log 1 "Login tests passed" --git --file tests/login.rs
+ray-task log 1 "Ready for review" --repo "/work/login service" --pr "#42"
+```
+
+For MCP, pass the **absolute working directory** to `ray_task_log`. The server may start outside the agent's project.
+
+```json
+{"id": 1, "message": "Login tests passed", "repo": "/work/login service", "files": ["tests/login.rs"]}
+```
+
+The caller reads the current branch and full HEAD commit with local Git. A detached HEAD gives only a commit. A new branch without a first commit gives only its name. A PR number is included when exactly one local `refs/pull/<number>/head` points to that commit. If those refs are missing or ambiguous, supply `--pr` or `pr`. Explicit references take precedence.
+
+The response and history include the resulting references. The lookup directory is discarded. File paths are recorded as supplied, and file contents are never read. No fetch or GitHub login is needed. If the directory is invalid or Git is unavailable, the command fails before writing progress. Omit `--git`, `--repo` and MCP `repo` to skip Git entirely.
 
 ## Connect an MCP client
 
@@ -78,4 +112,4 @@ The server uses standard input and output. It exposes the tools above through `t
 
 Agent names are coordination labels. Any client with access to this executable and database can read tasks and act under any name. Connect trusted clients only. They may send tool results to their model provider.
 
-The local history retains titles, activity, progress messages, paths and commit references after a task is deleted. Existing tasks contribute their known creation and completion times with the actor `import`. Desktop events use `desktop`. The history does not reconstruct earlier edits or the contents of files.
+The local history retains titles, activity, progress messages, paths, branch names, PRs and commit references after a task is deleted. Existing tasks contribute their known creation and completion times with the actor `import`. Desktop events use `desktop`. The history does not reconstruct earlier edits or the contents of files.

@@ -74,6 +74,7 @@ Every number is a test you can run: [`crates/core/tests/perf.rs`](crates/core/te
 | `Ctrl+1` / `2` / `3` | Today / Upcoming / Inbox |
 | `Ctrl+4` … `Ctrl+9` | Projects, in sidebar order |
 | `Ctrl+F` | Filter the current view |
+| `Ctrl+H` | Recent activity for the selected task or all tasks |
 | `Ctrl+,` | Settings |
 | `F1` / `?` | Shortcut list |
 
@@ -83,17 +84,18 @@ Right-click a project to rename, recolor or delete it. Click an open tag to remo
 
 ## CLI and MCP
 
-Share a task list with local agents through the command line or MCP. The desktop shows who is working on each claimed task. Agents can read the history when they resume work.
+Share a task list with local agents through the command line or MCP. The desktop shows who is working on each claimed task, their latest progress and any blocker. Open the clock in the list header for recent activity or press `Ctrl+H` for the selected task. Agents can read `context` when they resume work.
 
 ```sh
 ray-task list --status open --json
 ray-task start 42 --agent codex
-ray-task log 42 "Login tests passed" --agent codex --file tests/login.rs
+ray-task log 42 "Login tests passed" --agent codex --file tests/login.rs --branch feat/login --pr "#7"
+ray-task context 42 --json
 ray-task complete 42 --agent codex
 ray-task history --today --json
 ```
 
-Replace `42` with a task ID from the list. See [the agent guide](docs/agents.md) for build instructions, a sandbox example, and MCP client setup.
+Replace `42` with a task ID from the list. Add `--git` to `log` to capture the current branch and commit automatically. MCP clients can pass an absolute working directory as `repo`. See [the agent guide](docs/agents.md) for build instructions, a sandbox example, and MCP client setup.
 
 ## Install
 

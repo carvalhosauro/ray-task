@@ -12,8 +12,18 @@ pub const UNDO_LIMIT: usize = 20;
 #[derive(Debug, Clone)]
 pub(crate) enum UndoEntry {
     Deleted(Task),
-    Completed { id: TaskId, previous: Option<DateTime<Utc>>, owner: Option<String> },
-    Moved { id: TaskId, project_id: Option<ProjectId>, tags: Vec<TagId> },
+    Completed {
+        id: TaskId,
+        previous: Option<DateTime<Utc>>,
+        owner: Option<String>,
+        blocked_reason: Option<String>,
+        progress: Option<String>,
+    },
+    Moved {
+        id: TaskId,
+        project_id: Option<ProjectId>,
+        tags: Vec<TagId>,
+    },
 }
 
 pub struct Store {
@@ -107,6 +117,13 @@ impl Store {
         }
     }
 
+    pub fn set_agent_notifications(&mut self, on: bool) {
+        if self.settings.agent_notifications != on {
+            self.settings.agent_notifications = on;
+            self.push_setting(SETTING_AGENT_NOTIFICATIONS, if on { "1" } else { "0" }.to_string());
+        }
+    }
+
     pub fn set_update_check(&mut self, on: bool) {
         if self.settings.update_check != on {
             self.settings.update_check = on;
@@ -196,6 +213,12 @@ impl Store {
         self.tasks.insert(task.id, task);
     }
 
+    pub fn accept_progress(&mut self, id: TaskId, message: String) {
+        if let Some(task) = self.tasks.get_mut(&id).filter(|t| t.claimed_by.is_some()) {
+            task.latest_progress = Some(message);
+        }
+    }
+
     pub fn set_claim(&mut self, id: TaskId, agent: &str, start: bool) -> Result<(), DomainError> {
         let task = self.task_mut(id)?;
         if task.is_done() {
@@ -207,11 +230,31 @@ impl Store {
             }
         }
         if task.claimed_by.is_some() != start {
+            task.blocked_reason = None;
+            task.latest_progress = None;
             task.claimed_by = start.then(|| agent.to_owned());
             self.save_task(id);
         }
         Ok(())
     }
+
+    pub fn set_blocked(&mut self, id: TaskId, agent: &str, reason: Option<&str>) -> Result<(), DomainError> {
+        let task = self.task_mut(id)?;
+        let owner = task.claimed_by.as_ref().ok_or(DomainError::NotClaimed(id))?;
+        if owner != agent {
+            return Err(DomainError::Claimed(id, owner.clone()));
+        }
+        let reason = reason.map(str::trim);
+        if reason == Some("") {
+            return Err(DomainError::EmptyReason);
+        }
+        if task.blocked_reason.as_deref() != reason {
+            task.blocked_reason = reason.map(str::to_owned);
+            self.save_task(id);
+        }
+        Ok(())
+    }
+
     pub fn create_task(&mut self, context: View, title: &str) -> Result<TaskId, DomainError> {
         let title = normalize_name(title).ok_or(DomainError::EmptyTitle)?;
         let today = self.today();
@@ -239,6 +282,8 @@ impl Store {
             due,
             completed_at: None,
             claimed_by: None,
+            blocked_reason: None,
+            latest_progress: None,
             sort_order,
             created_at: now,
             updated_at: now,
@@ -279,7 +324,9 @@ impl Store {
         task.completed_at = if previous.is_some() { None } else { Some(now) };
         let done = task.completed_at.is_some();
         let owner = task.claimed_by.take();
-        self.remember(UndoEntry::Completed { id, previous, owner });
+        let blocked_reason = task.blocked_reason.take();
+        let progress = task.latest_progress.take();
+        self.remember(UndoEntry::Completed { id, previous, owner, blocked_reason, progress });
         self.save_task(id);
         Ok(done)
     }
@@ -405,10 +452,12 @@ impl Store {
                     self.save_task(id);
                     return true;
                 }
-                UndoEntry::Completed { id, previous, owner } => {
+                UndoEntry::Completed { id, previous, owner, blocked_reason, progress } => {
                     let Some(task) = self.tasks.get_mut(&id) else { continue };
                     task.completed_at = previous;
                     task.claimed_by = owner;
+                    task.blocked_reason = blocked_reason;
+                    task.latest_progress = progress;
                     self.save_task(id);
                     return true;
                 }

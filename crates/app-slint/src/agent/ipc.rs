@@ -5,10 +5,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ray_core::{db, writer::WriterHandle, Task};
+use ray_core::{db, writer::WriterHandle};
 use serde_json::{json, Value};
 
-use super::{execute, validate, Result, MUTATIONS};
+use super::{execute, validate, Change, Result, MUTATIONS};
 use crate::paths::{self, LockError, Paths};
 
 const TIMEOUT: Duration = Duration::from_secs(4);
@@ -18,6 +18,9 @@ pub(super) fn dispatch(op: &str, mut args: Value, default_agent: &str) -> Result
         args["agent"] = json!(std::env::var("RAY_TASK_AGENT").unwrap_or_else(|_| default_agent.into()));
     }
     validate(op, &args)?;
+    if op == "log" {
+        super::git::resolve(&mut args)?;
+    }
     let paths = Paths::from_env();
     let _gate = paths::command_gate(&paths.db).map_err(err)?;
     match paths::acquire_lock(&paths.db.with_extension("owner")) {
@@ -96,7 +99,7 @@ impl Inbox {
         Err("Janela sem resposta. Confira o histórico antes de repetir o comando.".into())
     }
 
-    pub(crate) fn poll(&self, writer: &WriterHandle, deleting: impl FnOnce(i64) -> bool) -> io::Result<Option<Task>> {
+    pub(crate) fn poll(&self, writer: &WriterHandle, deleting: impl FnOnce(i64) -> bool) -> io::Result<Option<Change>> {
         if !self.request.is_file() {
             return Ok(None);
         }

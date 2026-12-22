@@ -10,8 +10,11 @@ fn property(key: &str) -> Value {
         "today" => json!({"type":"boolean"}),
         "limit" => json!({"type":"integer","minimum":1,"maximum":1000}),
         "files" => json!({"type":"array","items":{"type":"string","minLength":1}}),
+        "repo" => {
+            json!({"type":"string","minLength":1,"description":"Absolute path to a local Git working directory. Capture its branch, HEAD and a unique local refs/pull/<number>/head match."})
+        }
         "project" => json!({"type":"string","description":"Existing project name or ID."}),
-        "status" => json!({"type":"string","enum":["all","open","in_progress","done"]}),
+        "status" => json!({"type":"string","enum":["all","open","in_progress","blocked","done"]}),
         "agent" => json!({"type":"string","minLength":1,"maxLength":64,"description":"Stable, distinct agent name for task ownership."}),
         _ => json!({"type":"string","minLength":1}),
     }

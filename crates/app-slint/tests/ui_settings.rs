@@ -105,6 +105,9 @@ fn update_check_switch_persists() {
     ui.show().unwrap();
     ui.global::<Actions>().invoke_open_settings();
     ms(100);
+    assert!(!binding.controller().store.settings().agent_notifications);
+    click(&ui, "Notificações de agentes");
+    assert!(binding.controller().store.settings().agent_notifications);
     click(&ui, "Verificar automaticamente");
     assert!(!binding.controller().store.settings().update_check);
 }

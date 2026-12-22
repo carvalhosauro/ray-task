@@ -7,14 +7,18 @@ use super::{ipc, mcp, Result};
 const HELP: &str = "ray-task — sem argumentos abre o aplicativo
 
   ray-task projects
-  ray-task list [--project NOME_OU_ID] [--status open|in_progress|done|all]
+  ray-task list [--project NOME_OU_ID] [--status open|in_progress|blocked|done|all]
   ray-task get ID
+  ray-task context ID [--limit 1..1000]
   ray-task add TÍTULO [--project NOME_OU_ID]
   ray-task start|release|complete|reopen ID
-  ray-task log ID MENSAGEM [--commit REF] [--file CAMINHO]...
+  ray-task block ID MOTIVO
+  ray-task unblock ID
+  ray-task log ID MENSAGEM [--git | --repo DIRETÓRIO] [--branch NOME] [--pr REF] [--commit REF] [--file CAMINHO]...
   ray-task history [ID] [--today] [--limit 1..1000]
   ray-task mcp
 
+Use --git para capturar a branch, o commit e o PR local do diretório atual.
 Use --json para saída estruturada e --agent NOME ou RAY_TASK_AGENT para identificar quem alterou a tarefa.";
 
 pub fn run(mut argv: Vec<String>) -> i32 {
@@ -93,15 +97,26 @@ fn parse(argv: Vec<String>) -> Result<(String, Value)> {
             positionals.push(arg);
             continue;
         };
-        if args.get(flag).is_some() {
+        if args.get(flag).is_some() || (flag == "git" && args.get("repo").is_some()) {
             return Err(format!("Opção repetida: {arg}"));
         }
         if flag == "today" {
             args["today"] = json!(true);
             continue;
         }
-        let value = iter.next().filter(|s| !s.starts_with("--")).ok_or_else(|| format!("Falta o valor de {arg}."))?;
+        let value = if flag == "git" {
+            ".".to_string()
+        } else {
+            iter.next().filter(|s| !s.starts_with("--")).ok_or_else(|| format!("Falta o valor de {arg}."))?
+        };
         match flag {
+            "git" | "repo" => {
+                if value.trim().is_empty() {
+                    return Err("Informe o diretório do repositório.".into());
+                }
+                let path = std::env::current_dir().map_err(|e| e.to_string())?.join(value);
+                args["repo"] = json!(path.to_str().ok_or("Caminho inválido.")?);
+            }
             "limit" => args["limit"] = json!(value.parse::<i64>().map_err(|_| "Limite inválido.")?),
             "file" => {
                 if args.get("files").is_none() {
@@ -109,7 +124,7 @@ fn parse(argv: Vec<String>) -> Result<(String, Value)> {
                 }
                 args["files"].as_array_mut().unwrap().push(json!(value));
             }
-            "agent" | "commit" | "project" | "status" => args[flag] = json!(value),
+            "agent" | "branch" | "pr" | "commit" | "project" | "status" => args[flag] = json!(value),
             _ => return Err(format!("Opção desconhecida: {arg}")),
         }
     }
@@ -118,7 +133,9 @@ fn parse(argv: Vec<String>) -> Result<(String, Value)> {
         args["title"] = json!(words.next().ok_or("Falta o título.")?);
     } else if let Some(id) = words.next() {
         args["id"] = json!(id.parse::<i64>().map_err(|_| "ID inválido.")?);
-        if op == "log" {
+        if op == "block" {
+            args["reason"] = json!(words.next().ok_or("Falta o motivo.")?);
+        } else if op == "log" {
             args["message"] = json!(words.next().ok_or("Falta a mensagem.")?);
         }
     }
@@ -133,6 +150,10 @@ fn text(v: &Value) -> &str {
 }
 
 fn human(v: &Value) -> String {
+    if let Some(task) = v.get("task") {
+        let notes = text(&task["notes"]);
+        return format!("{}\n{}\n{}", human(task), notes, human(&json!({"events":v["events"]})));
+    }
     for key in ["tasks", "projects", "events"] {
         if let Some(rows) = v[key].as_array() {
             return rows.iter().map(human).collect::<Vec<_>>().join("\n");
@@ -148,8 +169,10 @@ fn human(v: &Value) -> String {
             text(&v["title"]),
             text(&v["message"])
         );
-        if let Some(commit) = v["commit"].as_str() {
-            line.push_str(&format!("  {commit}"));
+        for key in ["branch", "pr", "commit"] {
+            if let Some(value) = v[key].as_str() {
+                line.push_str(&format!("  {value}"));
+            }
         }
         if let Some(files) = v["files"].as_array() {
             for file in files {
@@ -167,6 +190,9 @@ fn human(v: &Value) -> String {
     }
     if let Some(owner) = v["claimed_by"].as_str() {
         line.push_str(&format!("  @{owner}"));
+    }
+    if let Some(reason) = v["blocked_reason"].as_str() {
+        line.push_str(&format!("  {reason}"));
     }
     line
 }
