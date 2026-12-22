@@ -89,7 +89,9 @@ Press `Ctrl+K` or click **Buscar** to search open tasks across projects, switch 
 
 For quick capture, type `Revisar checkout amanhã 14h #backend`. The creation row previews the title, date, time and tags. Press `Tab` to cycle through destinations and `Ctrl+Enter` to create directly. The parser recognizes trailing `hoje`, `amanhã`, `amanha`, `14h`, `14h30` and `14:30`. Choose a project to save hashtags as tags. Other lists keep them in the title. Use `Ctrl+N` for a literal title.
 
-For a system-wide shortcut, bind the absolute path to the executable followed by `--palette` in your desktop's shortcut settings. The command opens a compact floating palette and reuses a running window for the same data directory. Window focus depends on your desktop's policies. The app leaves system key bindings unchanged.
+`Ctrl+K` works while ray-task has focus. For a global shortcut on KDE Plasma (with `gdbus`) or Windows (default profile), open **Configurações → Paleta de comandos** and choose `Ctrl+Alt+K` or `Ctrl+Alt+R`. The default is **Desativado**. If another app uses the same keys, try the other combination.
+
+On other desktops, bind the executable's absolute path with `--palette` in your system settings. The compact palette reuses a running window for the same data directory. Press `Esc` to minimize that window or close a standalone palette. Your desktop controls which window gets focus next.
 
 ## CLI and MCP
 

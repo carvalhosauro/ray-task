@@ -96,6 +96,29 @@ fn results(c: &Controller, text: &str, destination: View) -> Vec<(Choice, Palett
 }
 
 impl State {
+    // Esc na paleta global devolve o foco ao sistema. Ao escolher um resultado,
+    // a janela completa continua visível para mostrar a tarefa ou comando.
+    fn close(&mut self, ui: &AppWindow, cancel: bool) {
+        let palette = ui.global::<Launcher>();
+        palette.set_visible(false);
+        if palette.get_compact() {
+            palette.set_compact(false);
+            let window = ui.window();
+            if let Some((size, maximized)) = self.restore.take() {
+                window.set_size(size);
+                window.set_maximized(maximized);
+                if cancel {
+                    window.set_minimized(true);
+                }
+            } else if cancel {
+                let _ = ui.hide();
+            } else {
+                window.set_size(LogicalSize::new(960., 640.));
+            }
+        }
+        ui.invoke_focus_root();
+    }
+
     fn render(&mut self, ui: &AppWindow, c: &Controller) {
         let palette = ui.global::<Launcher>();
         let (choices, rows): (Vec<_>, Vec<_>) = results(c, &self.query, self.destination).into_iter().unzip();
@@ -171,30 +194,21 @@ pub(crate) fn wire(ui: &AppWindow, s: &Rc<Shared>) {
     let model = state.clone();
     launcher.on_dismiss(move || {
         let Some(ui) = weak.upgrade() else { return };
-        let palette = ui.global::<Launcher>();
-        palette.set_visible(false);
-        if palette.get_compact() {
-            palette.set_compact(false);
-            if let Some((size, maximized)) = model.borrow_mut().restore.take() {
-                ui.window().set_size(size);
-                ui.window().set_maximized(maximized);
-            } else {
-                ui.window().set_size(LogicalSize::new(960., 640.));
-            }
-        }
-        ui.invoke_focus_root();
+        model.borrow_mut().close(&ui, true);
     });
     let shared = s.clone();
     launcher.on_pick(move |index| {
         let Some(ui) = shared.ui.upgrade() else { return };
-        let palette = ui.global::<Launcher>();
+        if !ui.global::<Launcher>().get_visible() {
+            return;
+        }
         let actions = ui.global::<Actions>();
-        let model = state.borrow();
+        let mut model = state.borrow_mut();
         let Some(&choice) = model.choices.get(index as usize) else { return };
         let destination = model.destination;
         let query = model.query.clone();
+        model.close(&ui, false);
         drop(model);
-        palette.invoke_dismiss();
         match choice {
             Choice::Task(_) | Choice::Create => {
                 let id = if let Choice::Task(id) = choice {

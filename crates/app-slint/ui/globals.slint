@@ -104,6 +104,11 @@ export global Actions {
 
 // Estado das configurações e do aviso de atualização (preenchido pelo Rust).
 export global Prefs {
+    in property <bool> hotkey-supported;
+    in property <bool> hotkey-busy;
+    in property <int> hotkey;
+    in property <string> hotkey-status;
+    callback configure-hotkey(int);
     in property <int> theme-mode;
     in property <bool> agent-notifications;
     in property <bool> update-check: true;

@@ -107,7 +107,7 @@ mod platform {
 
     /// Desktop Entry spec: argumento entre aspas escapa `"`, `` ` ``, `$` e `\`; o valor
     /// é string (`\` dobra de novo) e `%` vira `%%` para não ser lido como código de campo.
-    fn quote_exec(path: &str) -> String {
+    pub(crate) fn quote_exec(path: &str) -> String {
         let mut out = String::from("\"");
         for c in path.chars() {
             match c {
@@ -146,3 +146,6 @@ mod platform {
         Ok(Outcome::Skipped("sem atalho de menu nesta plataforma"))
     }
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) use platform::quote_exec;

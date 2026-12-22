@@ -183,6 +183,12 @@ fn palette_keyboard_search_capture_and_shortcuts() {
     tap(&ui, Key::Escape);
     assert!(!palette.get_visible());
     assert_eq!(binding.controller().expanded, Some(new_id));
+    let size = ui.window().size();
+    palette.invoke_open(true);
+    palette.invoke_dismiss();
+    assert!(!palette.get_visible() && !palette.get_compact());
+    assert_eq!(ui.window().size(), size);
+    ui.window().set_minimized(false);
     palette.invoke_open(true);
     assert!(palette.get_compact());
     palette.invoke_search("config".into());
@@ -210,4 +216,78 @@ fn palette_keyboard_search_capture_and_shortcuts() {
     palette.invoke_search("novo projeto".into());
     palette.invoke_pick(0);
     assert!(ui.get_prompt_visible());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn kde_shortcuts_use_a_dedicated_entry_and_respect_conflicts() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    if std::env::var_os("RAY_TEST_SHORTCUT_CHILD").is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("gdbus");
+        fs::write(
+            &helper,
+            r#"#!/bin/sh
+case "$*" in
+  *isGlobalShortcutAvailable*) if [ -f "$HOME/conflict" ]; then echo '(false,)'; else echo '(true,)'; fi;;
+  *setShortcut*) if [ -f "$HOME/error" ]; then echo '([],)'; else echo "(${12},)"; fi;;
+  *) echo '()';;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "kde_shortcuts_use_a_dedicated_entry_and_respect_conflicts"])
+            .env("RAY_TEST_SHORTCUT_CHILD", "1")
+            .env("HOME", dir.path())
+            .env("PATH", dir.path())
+            .env("XDG_CURRENT_DESKTOP", "KDE")
+            .env("XDG_DATA_HOME", dir.path())
+            .env("RAY_TASK_DATA_DIR", dir.path().join("pasta teste"))
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{} {}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+        return;
+    }
+    i_slint_backend_testing::init_integration_test_with_system_time();
+    let store = Store::new(Snapshot::default(), Box::new(FixedClock::at("2026-10-05 13:35")));
+    let ui = AppWindow::new().unwrap();
+    let _binding = bind::bind(&ui, Controller::new(store, Box::new(|_| {})), Box::new(|| {}));
+    ui.show().unwrap();
+    let pref = ui.global::<ray_task::Prefs>();
+    let dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let file = dir.join("kglobalaccel/ray-task-palette.desktop");
+    let configure = |index| {
+        pref.invoke_configure_hotkey(index);
+        let timer = slint::Timer::default();
+        let start = std::time::Instant::now();
+        let weak = ui.as_weak();
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(5), move || {
+            if !weak.unwrap().global::<ray_task::Prefs>().get_hotkey_busy() || start.elapsed() > Duration::from_secs(3) {
+                slint::quit_event_loop().unwrap();
+            }
+        });
+        slint::run_event_loop().unwrap();
+        assert!(!pref.get_hotkey_busy());
+    };
+    assert!(pref.get_hotkey_supported());
+    configure(1);
+    assert_eq!(pref.get_hotkey(), 1, "{}", pref.get_hotkey_status());
+    let first = fs::read_to_string(&file).unwrap();
+    assert!(first.contains(" --palette") && first.contains("pasta teste"));
+    for flag in ["conflict", "error"] {
+        fs::write(dir.join(flag), "").unwrap();
+        configure(2);
+        assert_eq!(pref.get_hotkey(), 1);
+        assert_eq!(fs::read_to_string(&file).unwrap(), first);
+        fs::remove_file(dir.join(flag)).unwrap();
+    }
+    configure(2);
+    assert_eq!(pref.get_hotkey(), 2);
+    configure(0);
+    assert!(!file.exists());
+    fs::write(&file, "externo").unwrap();
+    configure(1);
+    assert_eq!(fs::read_to_string(file).unwrap(), "externo");
 }

@@ -1,4 +1,5 @@
 mod fuzzy;
+mod hotkey;
 mod palette;
 slint::include_modules!();
 
