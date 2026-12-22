@@ -10,7 +10,7 @@ license = "MIT"
 repository = "https://github.com/carvalhosauro/ray-task"
 
 [workspace.dependencies]
-chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+chrono = { package = "sad-chrono", version = "0.5.2", default-features = false, features = ["clock", "std"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 thiserror = "2"
 tracing = "0.1.44"
