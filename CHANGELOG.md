@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/carvalhosauro/ray-task/compare/v0.1.2...v0.1.3) - 2026-12-22
+
+### Added
+
+- Manage tasks from the command line with JSON output or from Claude Code and Codex with [10 MCP tools](https://github.com/carvalhosauro/ray-task/blob/v0.1.3/docs/agents.md).
+- Claim a task, log progress with files and commits, and review its history across sessions. The desktop picks up changes from agents automatically.
+
+### Changed
+
+- Updated the desktop icon in the launcher, taskbar and window switcher ([#19](https://github.com/carvalhosauro/ray-task/pull/19)).
+- The first launch backs up and upgrades the local database. Close older versions first and use the same version for the desktop, CLI and MCP server. Older versions cannot open the upgraded database.
+
 ## [0.1.2](https://github.com/carvalhosauro/ray-task/compare/v0.1.1...v0.1.2) - 2026-10-07
 
 ### Added
