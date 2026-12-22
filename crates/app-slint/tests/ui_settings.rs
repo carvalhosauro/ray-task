@@ -108,8 +108,13 @@ fn update_check_switch_persists() {
     assert!(!binding.controller().store.settings().agent_notifications);
     click(&ui, "Notificações de agentes");
     assert!(binding.controller().store.settings().agent_notifications);
-    click(&ui, "Verificar automaticamente");
-    assert!(!binding.controller().store.settings().update_check);
+    if cfg!(feature = "preview") {
+        assert!(ui.global::<ray_task::Prefs>().get_preview());
+        assert!(ElementHandle::find_by_accessible_label(&ui, "Verificar automaticamente").next().is_none());
+    } else {
+        click(&ui, "Verificar automaticamente");
+        assert!(!binding.controller().store.settings().update_check);
+    }
 }
 
 #[test]

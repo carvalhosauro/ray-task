@@ -1,0 +1,37 @@
+ray-task | Prévia V4 para Windows x64 e WSL2
+
+1. Extraia o ZIP para uma pasta permanente no Windows, por exemplo C:\RayTask-V4.
+   Abra ray-task.exe. A janela da prévia começa em Entrada, com uma lista separada
+   da versão estável, em %APPDATA%\ray-task-preview. Mantenha RAY_TASK_DATA_DIR
+   sem definição para usar esse perfil. A prévia não cria atalhos no menu Iniciar.
+
+2. Execute Testar-WSL.cmd. O teste usa a distribuição padrão do WSL, Python 3 e Git.
+   Ele cria um banco temporário, verifica os dois agentes via MCP e consulta o Git.
+   Ele não registra os clientes e não adiciona tarefas à janela aberta.
+   Se os agentes estiverem em outra distribuição, abra seu terminal nela e rode
+
+   cd /mnt/c/RayTask-V4
+   python3 test-wsl.py
+
+3. Para usar os dois clientes, na distribuição onde estão o Codex e o Claude Code,
+   entre na pasta extraída e execute
+
+   cd /mnt/c/RayTask-V4
+   python3 test-wsl.py --setup both
+
+   Para um só cliente, substitua both por codex ou claude. A configuração
+   usa o nome ray-task-preview. O caminho do executável deve permanecer fixo.
+   Os clientes terão acesso de leitura e escrita às tarefas da prévia.
+
+4. Inicie sessões novas. Peça ao Codex para usar ray-task-preview para criar e
+   assumir uma tarefa na Entrada. Peça ao Claude Code para ler o contexto dela.
+   A janela e o Claude Code devem mostrar o Codex como responsável.
+   Para testar o Git, peça ao Codex para registrar progresso com o caminho
+   Linux absoluto do projeto em repo. Veja o histórico da tarefa com Ctrl+H.
+
+Para desconectar a prévia, execute no WSL apenas para os clientes configurados
+
+   codex mcp remove ray-task-preview
+   claude mcp remove --scope user ray-task-preview
+
+Esta prévia é portátil e não é uma atualização automática da versão estável.

@@ -83,7 +83,12 @@ fn run_window(
         .map_err(|e| tracing::debug!(%e, "usando temporizador para comandos locais"))
     };
     binding.start_agent_commands(&paths.db, writer.handle());
-    binding.start_update_checks(std::sync::Arc::new(ray_task::update::fetch));
+    if cfg!(feature = "preview") {
+        // As tarefas criadas por MCP sem projeto aparecem na Entrada.
+        ui.global::<ray_task::Actions>().invoke_select_nav(2);
+    } else {
+        binding.start_update_checks(std::sync::Arc::new(ray_task::update::fetch));
+    }
     ui.invoke_focus_root();
     if palette {
         ui.global::<ray_task::Launcher>().invoke_open(true);

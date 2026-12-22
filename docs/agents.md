@@ -110,6 +110,21 @@ The server uses standard input and output. It exposes the tools above through `t
 
 ## Windows desktop with agents in WSL2
 
+### V4 portable preview
+
+Extract the entire Windows x64 preview ZIP into a permanent folder such as `C:\RayTask-V4`. Leave `RAY_TASK_DATA_DIR` unset. Launch `ray-task.exe` to open the preview inbox. Its default list lives in `%APPDATA%\ray-task-preview`, separate from the stable app. Run `Testar-WSL.cmd` to check interoperability using the default WSL distribution, Python 3 and Git. The test uses temporary data and leaves client registrations unchanged.
+
+To register the preview, run these commands inside the WSL distribution where the clients are installed.
+
+```bash
+cd /mnt/c/RayTask-V4
+python3 test-wsl.py --setup both
+```
+
+Use `codex` or `claude` in place of `both` for a single client. Setup runs the diagnostic again before registering `ray-task-preview`. Existing entries are preserved. Open new client sessions and explicitly select `ray-task-preview` when testing. Ask Codex to create and claim a task, then ask Claude Code for its context. Check the same owner in the preview inbox. To disconnect, use `codex mcp remove ray-task-preview` and `claude mcp remove --scope user ray-task-preview` in that distribution.
+
+### Standard Windows installation
+
 Use the **Windows executable** for both MCP clients inside WSL2. It runs under your Windows account and opens the same list as the desktop, even when the window is closed. With the window open, writes go through the desktop and update the list in place. Communication uses standard input and output. No network service or separate Linux installation is required.
 
 In the WSL2 distribution where your agents run, locate the installed executable. For a portable download, set `exe` to the actual path under `/mnt/c` instead. Check that the build lists `mcp --wsl` support before registering it.

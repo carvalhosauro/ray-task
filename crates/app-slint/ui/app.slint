@@ -5,7 +5,7 @@ import "../assets/fonts/Inter-Bold.ttf";
 import { Theme } from "theme.slint";
 import { NavItem, TaskItem } from "types.slint";
 import { CommandPalette } from "palette.slint";
-import { Actions, Picker, Launcher } from "globals.slint";
+import { Actions, Picker, Prefs, Launcher } from "globals.slint";
 import { Icon, IconButton, Dialog, DialogButton, MenuPanel } from "components.slint";
 import { Sidebar } from "sidebar.slint";
 import { TaskRow } from "task_row.slint";
@@ -207,7 +207,7 @@ component TagList inherits MenuPanel {
 }
 
 export component AppWindow inherits Window {
-    title: "ray-task";
+    title: Prefs.preview ? "ray-task · Prévia V4" : "ray-task";
     icon: @image-url("../assets/icon/ray-task-256.png");
     always-on-top: Launcher.compact;
     preferred-width: Launcher.compact ? 640px : 960px;

@@ -187,6 +187,7 @@ pub fn bind(ui: &AppWindow, ctrl: Controller, retry: Box<dyn Fn()>) -> Binding {
     wire_settings(ui, &shared);
     crate::hotkey::wire(ui);
     let prefs = ui.global::<Prefs>();
+    prefs.set_preview(cfg!(feature = "preview"));
     prefs.set_version(env!("CARGO_PKG_VERSION").into());
     prefs.set_install_command(update::install_command().into());
     let help: Vec<HelpItem> =

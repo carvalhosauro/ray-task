@@ -40,7 +40,8 @@ pub fn run(mut argv: Vec<String>) -> i32 {
             return 0;
         }
         Some("--version" | "-V") => {
-            println!("ray-task {}", env!("CARGO_PKG_VERSION"));
+            let channel = if cfg!(feature = "preview") { " (preview)" } else { "" };
+            println!("ray-task {}{channel}", env!("CARGO_PKG_VERSION"));
             return 0;
         }
         Some("mcp") => {

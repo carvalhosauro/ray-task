@@ -25,7 +25,7 @@ pub enum Outcome {
 
 impl Shortcut {
     pub fn from_env() -> Option<Self> {
-        if std::env::var_os(OPT_OUT_VAR).is_some() {
+        if cfg!(feature = "preview") || std::env::var_os(OPT_OUT_VAR).is_some() {
             return None;
         }
         let exe = std::env::current_exe().ok()?;

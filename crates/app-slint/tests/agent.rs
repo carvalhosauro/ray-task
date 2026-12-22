@@ -507,8 +507,13 @@ fn cli_follows_the_desktop_xdg_database_and_runtime_lock() {
         .env("XDG_STATE_HOME", dir.path().join("state"))
         .env("XDG_RUNTIME_DIR", dir.path().join("run"));
     assert_eq!(result(cmd.output().unwrap())["projects"], json!([]));
-    assert!(dir.path().join("data/ray-task/ray-task.db").exists());
-    assert!(dir.path().join("run/ray-task.lock").exists());
+    let profile = if cfg!(feature = "preview") { "ray-task-preview" } else { "ray-task" };
+    assert!(dir.path().join("data").join(profile).join("ray-task.db").exists());
+    assert!(dir.path().join("run").join(format!("{profile}.lock")).exists());
+    if cfg!(feature = "preview") {
+        assert!(!dir.path().join("data/ray-task").exists());
+        assert!(!dir.path().join("run/ray-task.lock").exists());
+    }
 }
 
 #[test]
