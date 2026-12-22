@@ -288,6 +288,15 @@ fn running_desktop_observes_claims_and_keeps_its_own_edits() {
         child.wait_with_output().unwrap()
     };
     actions.invoke_commit_new("Local".into());
+    let mut child = cli(dir.path(), &["--palette"]).spawn().unwrap();
+    while child.try_wait().unwrap().is_none() {
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(45));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(child.wait().unwrap().success());
+    let launcher = ui.global::<ray_task::Launcher>();
+    assert!(launcher.get_visible() && launcher.get_compact());
+    launcher.invoke_dismiss();
     result(live(&["start", "1", "--agent", "codex"]));
     assert!(ui.get_tasks().row_data(0).unwrap().meta.contains("Codex"));
     assert!(!live(&["start", "1", "--agent", "other"]).status.success());

@@ -87,6 +87,13 @@ impl Binding {
         ui.global::<Actions>().on_agent_request(move || match inbox.poll(&writer, |id| s.ctrl.borrow().is_deleting(id)) {
             Ok(Some(change)) => {
                 let id = match change {
+                    Change::Palette => {
+                        if let Some(ui) = s.ui.upgrade() {
+                            ui.window().set_minimized(false);
+                            ui.global::<crate::Launcher>().invoke_open(true);
+                        }
+                        return;
+                    }
                     Change::Task(task) => {
                         let id = task.id;
                         if s.ctrl.borrow().store.settings().agent_notifications {
@@ -170,6 +177,7 @@ pub fn bind(ui: &AppWindow, ctrl: Controller, retry: Box<dyn Fn()>) -> Binding {
     wire_tasks(ui, &shared);
     wire_projects(ui, &shared);
     wire_details(ui, &shared);
+    crate::palette::wire(ui, &shared);
     wire_keyboard(ui, &shared);
     wire_settings(ui, &shared);
     let prefs = ui.global::<Prefs>();
@@ -776,7 +784,7 @@ fn close_picker(s: &Shared) {
 
 /// Pede à lista que role até a tarefa. A lista é virtual (a linha pode nem existir ainda):
 /// o Slint estima a posição e depois corrige pelo layout real.
-fn reveal(s: &Shared, id: TaskId) {
+pub(crate) fn reveal(s: &Shared, id: TaskId) {
     let Some(ui) = s.ui.upgrade() else { return };
     let Some(index) = (0..s.tasks.row_count()).find(|&i| s.tasks.row_data(i).is_some_and(|r| r.id as TaskId == id)) else {
         return;
@@ -960,6 +968,17 @@ fn wire_keyboard(ui: &AppWindow, s: &Rc<Shared>) {
                 return false;
             };
             let actions = ui.global::<Actions>();
+            let launcher = ui.global::<crate::Launcher>();
+            if launcher.get_visible() {
+                match action {
+                    KeyAction::MoveSelection(delta) => launcher.invoke_step(delta),
+                    KeyAction::ExpandSelected => launcher.invoke_pick(launcher.get_current()),
+                    KeyAction::ToggleSelected => launcher.invoke_pick(launcher.get_create_index()),
+                    KeyAction::Palette | KeyAction::Escape => launcher.invoke_dismiss(),
+                    _ => {}
+                }
+                return true;
+            }
             if actions.get_activity_id() >= 0 {
                 match action {
                     KeyAction::Activity | KeyAction::Escape => actions.invoke_escape(),
@@ -1160,6 +1179,7 @@ fn run_key_action(ui: &AppWindow, action: KeyAction) {
         KeyAction::DeleteSelected => actions.invoke_delete_selected(),
         KeyAction::Undo => actions.invoke_undo(),
         KeyAction::SelectNav(index) => actions.invoke_select_nav(index as i32),
+        KeyAction::Palette => ui.global::<crate::Launcher>().invoke_open(false),
         KeyAction::ToggleFilter => actions.invoke_toggle_filter(),
         KeyAction::Activity => {
             let id = ui.get_expanded_id();

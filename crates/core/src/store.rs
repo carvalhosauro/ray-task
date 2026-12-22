@@ -92,6 +92,10 @@ impl Store {
         tags
     }
 
+    pub fn open_tasks(&self) -> impl Iterator<Item = &Task> {
+        self.tasks.values().filter(|task| !task.is_done())
+    }
+
     pub fn task(&self, id: TaskId) -> Option<&Task> {
         self.tasks.get(&id)
     }
@@ -256,6 +260,15 @@ impl Store {
     }
 
     pub fn create_task(&mut self, context: View, title: &str) -> Result<TaskId, DomainError> {
+        self.create_with(context, title, None)
+    }
+
+    pub fn capture_task(&mut self, context: View, input: &str) -> Result<TaskId, DomainError> {
+        let capture = crate::capture::parse(input, self.today(), context);
+        self.create_with(context, &capture.title, Some(&capture))
+    }
+
+    fn create_with(&mut self, context: View, title: &str, capture: Option<&crate::capture::Capture>) -> Result<TaskId, DomainError> {
         let title = normalize_name(title).ok_or(DomainError::EmptyTitle)?;
         let today = self.today();
         let (project_id, due) = match context {
@@ -269,6 +282,13 @@ impl Store {
                 (Some(pid), None)
             }
         };
+        let mut tags = Vec::new();
+        if let (Some(project), Some(capture)) = (project_id, capture) {
+            for name in &capture.tags {
+                tags.push(self.ensure_tag(project, name)?);
+            }
+        }
+        let due = capture.map_or(due, |c| c.due);
         let id = self.next_task;
         self.next_task += 1;
         let sort_order = self.next_sort;
@@ -287,7 +307,7 @@ impl Store {
             sort_order,
             created_at: now,
             updated_at: now,
-            tags: Vec::new(),
+            tags,
         };
         self.ops.push(WriteOp::UpsertTask(task.clone()));
         self.tasks.insert(id, task);

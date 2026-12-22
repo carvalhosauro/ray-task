@@ -8,12 +8,14 @@ use ray_core::{db, DomainError, Project, Store, SystemClock, Task, View};
 use serde_json::{json, Value};
 
 pub use cli::run;
+pub use ipc::request_palette;
 pub(crate) use ipc::Inbox;
 #[cfg(unix)]
 pub use ipc::Listener;
 
 type Result<T> = std::result::Result<T, String>;
 pub(crate) enum Change {
+    Palette,
     Task(Task),
     Progress(i64, String),
 }

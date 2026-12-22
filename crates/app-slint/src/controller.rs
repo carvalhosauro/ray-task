@@ -536,7 +536,12 @@ impl Controller {
             Page::Tasks => true,
             Page::Settings => matches!(
                 action,
-                KeyAction::Escape | KeyAction::ToggleHelp | KeyAction::OpenSettings | KeyAction::SelectNav(_) | KeyAction::NewProject
+                KeyAction::Escape
+                    | KeyAction::ToggleHelp
+                    | KeyAction::OpenSettings
+                    | KeyAction::Palette
+                    | KeyAction::SelectNav(_)
+                    | KeyAction::NewProject
             ),
         }
     }
@@ -683,6 +688,12 @@ impl Controller {
 
     pub fn cancel_adding(&mut self) {
         self.adding = false;
+    }
+
+    pub(crate) fn capture(&mut self, view: View, input: &str) -> Result<TaskId, DomainError> {
+        let id = self.store.capture_task(view, input)?;
+        self.flush();
+        Ok(id)
     }
 
     pub fn commit_new(&mut self, title: &str) -> Result<TaskId, DomainError> {

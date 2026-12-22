@@ -1,4 +1,19 @@
-import { ProjectChoice, CalCell, TagKey, HelpItem, ActivityItem } from "types.slint";
+import { PaletteRow, ProjectChoice, CalCell, TagKey, HelpItem, ActivityItem } from "types.slint";
+
+export global Launcher {
+    in property <bool> visible;
+    in property <bool> compact;
+    in property <[PaletteRow]> rows;
+    in property <int> current;
+    in property <int> create-index: -1;
+    in property <string> destination;
+    callback open(bool);
+    callback search(string);
+    callback step(int);
+    callback cycle();
+    callback pick(int);
+    callback dismiss();
+}
 
 export global Actions {
     callback agent-request();

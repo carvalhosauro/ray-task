@@ -1,3 +1,5 @@
+mod fuzzy;
+mod palette;
 slint::include_modules!();
 
 mod activity;

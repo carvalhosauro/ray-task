@@ -15,6 +15,7 @@ pub enum KeyAction {
     DeleteSelected,
     Undo,
     SelectNav(usize),
+    Palette,
     ToggleFilter,
     Activity,
     OpenSettings,
@@ -55,6 +56,7 @@ const BINDINGS: &[(&str, KeyAction)] = &[
     ("Ctrl+7", SelectNav(6)),
     ("Ctrl+8", SelectNav(7)),
     ("Ctrl+9", SelectNav(8)),
+    ("Ctrl+K", Palette),
     ("Ctrl+F", ToggleFilter),
     ("Ctrl+H", Activity),
     ("Ctrl+,", OpenSettings),
@@ -93,6 +95,12 @@ pub const HELP: &[HelpRow] = &[
         label: "`Ctrl+4` … `Ctrl+9`",
         text: "Projects, in sidebar order",
         pt: "Projetos, na ordem da barra lateral",
+    },
+    HelpRow {
+        chords: &["Ctrl+K"],
+        label: "`Ctrl+K`",
+        text: "Search tasks, run commands or capture a task",
+        pt: "Buscar, executar comandos ou criar uma tarefa",
     },
     HelpRow { chords: &["Ctrl+F"], label: "`Ctrl+F`", text: "Filter the current view", pt: "Filtrar a visão atual" },
     HelpRow {

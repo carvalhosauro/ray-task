@@ -6,6 +6,7 @@ use super::{ipc, mcp, Result};
 
 const HELP: &str = "ray-task — sem argumentos abre o aplicativo
 
+  ray-task --palette     Abre a paleta compacta para um atalho do sistema
   ray-task projects
   ray-task list [--project NOME_OU_ID] [--status open|in_progress|blocked|done|all]
   ray-task get ID

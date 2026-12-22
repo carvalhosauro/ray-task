@@ -13,11 +13,19 @@ use slint::ComponentHandle;
 
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if !args.is_empty() {
+    let palette = args == ["--palette"];
+    if !args.is_empty() && !palette {
         std::process::exit(ray_task::agent::run(args));
     }
     let started = Instant::now();
     let paths = Paths::from_env();
+    if palette {
+        match ray_task::agent::request_palette(&paths.db) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(error) => return Err(slint::PlatformError::Other(error)),
+        }
+    }
     let _log = logging::init(&paths.log_dir);
     // RAM budget, spec §1: renderer de software por padrão; SLINT_BACKEND do usuário vence.
     // Antes de qualquer chamada ao Slint; depois do log, para registrar uma falha.
@@ -34,10 +42,16 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(target_os = "macos")]
     set_dock_icon();
 
-    run_window(ui, &paths, started, Shortcut::from_env())
+    run_window(ui, &paths, started, Shortcut::from_env(), palette)
 }
 
-fn run_window(ui: AppWindow, paths: &Paths, started: Instant, shortcut: Option<Shortcut>) -> Result<(), slint::PlatformError> {
+fn run_window(
+    ui: AppWindow,
+    paths: &Paths,
+    started: Instant,
+    shortcut: Option<Shortcut>,
+    palette: bool,
+) -> Result<(), slint::PlatformError> {
     let (_owner, _lock, conn, snapshot) = match open_desktop(paths) {
         Ok(opened) => opened,
         Err(message) => {
@@ -71,6 +85,9 @@ fn run_window(ui: AppWindow, paths: &Paths, started: Instant, shortcut: Option<S
     binding.start_agent_commands(&paths.db, writer.handle());
     binding.start_update_checks(std::sync::Arc::new(ray_task::update::fetch));
     ui.invoke_focus_root();
+    if palette {
+        ui.global::<ray_task::Launcher>().invoke_open(true);
+    }
     tracing::info!(ms = started.elapsed().as_millis() as u64, "pronto");
 
     ui.run()?;
@@ -145,7 +162,7 @@ mod tests {
             s.data_dir = dir.path().join("menu");
             s
         });
-        run_window(ui, &paths, Instant::now(), shortcut).unwrap();
+        run_window(ui, &paths, Instant::now(), shortcut, false).unwrap();
         assert!(!stale.exists());
         let opened = open_desktop(&paths).unwrap();
         assert_eq!(opened.3.tasks[0].title, "Antes de fechar");

@@ -113,7 +113,7 @@ fn update_check_switch_persists() {
 }
 
 #[test]
-fn search_button_on_settings_goes_back_to_the_list_with_the_filter_open() {
+fn filter_action_on_settings_goes_back_to_the_list_with_the_filter_open() {
     i_slint_backend_testing::init_no_event_loop();
     let store = Store::new(Snapshot::default(), Box::new(FixedClock::at("2026-10-05 13:35")));
     let ui = AppWindow::new().unwrap();
@@ -121,9 +121,93 @@ fn search_button_on_settings_goes_back_to_the_list_with_the_filter_open() {
     ui.show().unwrap();
     ui.global::<Actions>().invoke_open_settings();
     ms(100);
-    // o botão "Buscar" da barra lateral chama toggle-filter
     ui.global::<Actions>().invoke_toggle_filter();
     ms(100);
     assert_eq!(ui.get_page(), 0, "sai das configurações em vez de filtrar a lista escondida");
     assert!(ui.get_filter_visible());
+}
+
+#[test]
+fn palette_keyboard_search_capture_and_shortcuts() {
+    i_slint_backend_testing::init_no_event_loop();
+    let mut store = Store::new(Snapshot::default(), Box::new(FixedClock::at("2026-10-05 13:35")));
+    let project = store.create_project("Equipe").unwrap();
+    let id = store.create_task(View::Project(project), "Implementar autenticação").unwrap();
+    store.set_claim(id, "codex", true).unwrap();
+    store.set_blocked(id, "codex", Some("Sem acesso")).unwrap();
+    store.take_ops();
+    let ui = AppWindow::new().unwrap();
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let sink = sent.clone();
+    let binding = bind::bind(&ui, Controller::new(store, Box::new(move |ops| sink.borrow_mut().extend(ops))), Box::new(|| {}));
+    ui.show().unwrap();
+    ui.invoke_focus_root();
+    let palette = ui.global::<ray_task::Launcher>();
+    ctrl(&ui, "k");
+    ms(50);
+    assert!(palette.get_visible());
+    assert_eq!(palette.get_rows().row_data(0).unwrap().detail, "Codex · Bloqueada");
+    tap(&ui, Key::UpArrow);
+    assert_eq!(palette.get_current() as usize, palette.get_rows().row_count() - 1);
+    tap(&ui, Key::DownArrow);
+    assert_eq!(palette.get_current(), 0);
+    for ch in ["a", "u", "t", "c"] {
+        tap(&ui, ch);
+    }
+    assert_eq!(palette.get_rows().row_count(), 2);
+    tap(&ui, Key::Return);
+    assert!(!palette.get_visible());
+    assert_eq!(binding.controller().view, View::Project(project));
+    assert_eq!(binding.controller().expanded, Some(id));
+
+    click(&ui, "Buscar tarefas e comandos");
+    ms(50);
+    tap(&ui, "Revisar checkout amanhã 14h #backend");
+    let creation = palette.get_rows().row_data(0).unwrap();
+    assert_eq!(creation.title, "Criar “Revisar checkout”");
+    assert_eq!(creation.detail, "06/10 · 14:00 · #backend");
+    ctrl(&ui, Key::Return);
+    assert!(!palette.get_visible());
+    let new_id = binding.controller().expanded.unwrap();
+    let task = binding.controller().store.task(new_id).unwrap().clone();
+    assert_eq!(task.title, "Revisar checkout");
+    assert_eq!(task.project_id, Some(project));
+    assert_eq!(task.due.unwrap().date.to_string(), "2026-10-06");
+    assert_eq!(binding.controller().store.tag(task.tags[0]).unwrap().name, "backend");
+    assert!(matches!(sent.borrow().as_slice(), [WriteOp::UpsertTag(_), WriteOp::UpsertTask(_)]));
+
+    ctrl(&ui, "k");
+    ms(50);
+    tap(&ui, Key::Tab);
+    assert_eq!(palette.get_destination(), "Hoje");
+    tap(&ui, Key::Escape);
+    assert!(!palette.get_visible());
+    assert_eq!(binding.controller().expanded, Some(new_id));
+    palette.invoke_open(true);
+    assert!(palette.get_compact());
+    palette.invoke_search("config".into());
+    palette.invoke_pick(0);
+    ms(100);
+    assert!(!palette.get_compact());
+    assert_eq!(ui.get_page(), 1);
+    ctrl(&ui, "k");
+    palette.invoke_search("entrada".into());
+    palette.invoke_pick(0);
+    assert_eq!(binding.controller().view, View::Inbox);
+    palette.invoke_open(false);
+    palette.invoke_search("atalhos".into());
+    palette.invoke_pick(0);
+    assert!(ui.get_help_open());
+    palette.invoke_open(false);
+    assert!(!palette.get_visible());
+    ui.global::<Actions>().invoke_escape();
+    palette.invoke_open(false);
+    palette.invoke_search("nova tarefa".into());
+    palette.invoke_pick(0);
+    assert!(ui.get_adding());
+    ui.global::<Actions>().invoke_escape();
+    palette.invoke_open(false);
+    palette.invoke_search("novo projeto".into());
+    palette.invoke_pick(0);
+    assert!(ui.get_prompt_visible());
 }

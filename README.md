@@ -73,6 +73,7 @@ Every number is a test you can run: [`crates/core/tests/perf.rs`](crates/core/te
 | `Ctrl+Z` | Undo |
 | `Ctrl+1` / `2` / `3` | Today / Upcoming / Inbox |
 | `Ctrl+4` … `Ctrl+9` | Projects, in sidebar order |
+| `Ctrl+K` | Search tasks, run commands or capture a task |
 | `Ctrl+F` | Filter the current view |
 | `Ctrl+H` | Recent activity for the selected task or all tasks |
 | `Ctrl+,` | Settings |
@@ -81,6 +82,14 @@ Every number is a test you can run: [`crates/core/tests/perf.rs`](crates/core/te
 Right-click a project to rename, recolor or delete it. Click an open tag to remove, rename or delete it.
 
 > The interface is currently in Brazilian Portuguese. Translations are welcome, see [CONTRIBUTING](CONTRIBUTING.md).
+
+### Command palette
+
+Press `Ctrl+K` or click **Buscar** to search open tasks across projects, switch lists or run commands. Type a few letters in order, even without accents. Use `↑` and `↓` to move, `Enter` to open the selected result and `Esc` to go back.
+
+For quick capture, type `Revisar checkout amanhã 14h #backend`. The creation row previews the title, date, time and tags. Press `Tab` to cycle through destinations and `Ctrl+Enter` to create directly. The parser recognizes trailing `hoje`, `amanhã`, `amanha`, `14h`, `14h30` and `14:30`. Choose a project to save hashtags as tags. Other lists keep them in the title. Use `Ctrl+N` for a literal title.
+
+For a system-wide shortcut, bind the absolute path to the executable followed by `--palette` in your desktop's shortcut settings. The command opens a compact floating palette and reuses a running window for the same data directory. Window focus depends on your desktop's policies. The app leaves system key bindings unchanged.
 
 ## CLI and MCP
 

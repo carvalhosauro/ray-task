@@ -4,16 +4,17 @@ import "../assets/fonts/Inter-SemiBold.ttf";
 import "../assets/fonts/Inter-Bold.ttf";
 import { Theme } from "theme.slint";
 import { NavItem, TaskItem } from "types.slint";
-import { Actions, Picker } from "globals.slint";
+import { CommandPalette } from "palette.slint";
+import { Actions, Picker, Launcher } from "globals.slint";
 import { Icon, IconButton, Dialog, DialogButton, MenuPanel } from "components.slint";
 import { Sidebar } from "sidebar.slint";
 import { TaskRow } from "task_row.slint";
 import { SettingsPage } from "settings.slint";
 import { ActivityOverlay } from "activity.slint";
 import { HelpOverlay } from "help.slint";
-export { Actions, Picker, Prefs } from "globals.slint";
+export { Actions, Picker, Prefs, Launcher } from "globals.slint";
 export { Theme } from "theme.slint";
-export { TagChip, NavItem, TaskItem, CalCell, ProjectChoice, HelpItem, ActivityItem } from "types.slint";
+export { PaletteRow, TagChip, NavItem, TaskItem, CalCell, ProjectChoice, HelpItem, ActivityItem } from "types.slint";
 
 component NewTaskRow inherits Rectangle {
     height: 44px;
@@ -208,8 +209,9 @@ component TagList inherits MenuPanel {
 export component AppWindow inherits Window {
     title: "ray-task";
     icon: @image-url("../assets/icon/ray-task-256.png");
-    preferred-width: 960px;
-    preferred-height: 640px;
+    always-on-top: Launcher.compact;
+    preferred-width: Launcher.compact ? 640px : 960px;
+    preferred-height: Launcher.compact ? 420px : 640px;
     min-width: 640px;
     min-height: 420px;
     default-font-family: "Inter";
@@ -445,12 +447,13 @@ export component AppWindow inherits Window {
             }
         }
 
+        if Launcher.visible : CommandPalette { }
         if root.help-open : HelpOverlay { }
         if Actions.activity-id >= 0 : ActivityOverlay { }
     }
 
     // Sugestões do campo de tag, por cima de tudo (fora do FocusScope: o foco fica no campo).
-    if Actions.tag-list-open && Actions.tag-options.length > 0 && Actions.tag-anchor-y > Actions.tag-clip-top && Actions.tag-anchor-y <= Actions.tag-clip-bottom : TagList {
+    if !Launcher.visible && Actions.tag-list-open && Actions.tag-options.length > 0 && Actions.tag-anchor-y > Actions.tag-clip-top && Actions.tag-anchor-y <= Actions.tag-clip-bottom : TagList {
         window-height: root.height;
     }
 }
