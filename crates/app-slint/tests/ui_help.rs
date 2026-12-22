@@ -66,6 +66,13 @@ fn settings_page_lists_the_shortcuts() {
     let (ui, _binding) = setup();
     ctrl(&ui, ",");
     ms(100);
+    // A seção Atalhos fica abaixo dos controles da paleta global na janela padrão.
+    ui.window().dispatch_event(WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(500., 300.),
+        delta_x: 0.,
+        delta_y: -260.,
+    });
+    ms(500);
     let rows: Vec<_> = ElementHandle::find_by_accessible_label(&ui, "Ctrl+N").collect();
     assert_eq!(rows.len(), 1, "linha Ctrl+N na seção Atalhos");
 }
