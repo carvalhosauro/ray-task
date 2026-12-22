@@ -2,7 +2,35 @@
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 
-use super::{ipc, TOOLS};
+use super::{ipc, valid_agent, TOOLS};
+
+#[derive(Default)]
+struct Options<'a> {
+    agent: Option<&'a str>,
+    wsl: Option<&'a str>,
+}
+
+impl<'a> Options<'a> {
+    fn parse(argv: &'a [String]) -> io::Result<Self> {
+        let mut opts = Self::default();
+        for pair in argv.chunks(2) {
+            match pair {
+                [flag, name] if flag == "--agent" && opts.agent.is_none() && valid_agent(name) => opts.agent = Some(name),
+                [flag, name]
+                    if flag == "--wsl"
+                        && opts.wsl.is_none()
+                        && name.starts_with(char::is_alphanumeric)
+                        && name.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
+                        && !name.ends_with(' ') =>
+                {
+                    opts.wsl = Some(name)
+                }
+                _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Uso: ray-task mcp [--agent NOME] [--wsl DISTRIBUIÇÃO]")),
+            }
+        }
+        Ok(opts)
+    }
+}
 
 fn property(key: &str) -> Value {
     match key {
@@ -44,7 +72,7 @@ enum State {
 }
 
 impl State {
-    fn handle(&mut self, line: &str) -> Option<Value> {
+    fn handle(&mut self, line: &str, opts: &Options) -> Option<Value> {
         let Ok(msg) = serde_json::from_str::<Value>(line) else { return Some(error(&Value::Null, -32700, "Parse error")) };
         let id = &msg["id"];
         if msg["jsonrpc"] != "2.0"
@@ -71,7 +99,9 @@ impl State {
                     "2024-11-05" | "2025-03-26" | "2025-06-18" => version,
                     _ => "2025-11-25",
                 };
-                *self = State::Negotiated(params["clientInfo"]["name"].as_str().unwrap_or("mcp").into());
+                let env_agent = std::env::var("RAY_TASK_AGENT").ok();
+                let agent = opts.agent.or(env_agent.as_deref()).or_else(|| params["clientInfo"]["name"].as_str()).unwrap_or("mcp");
+                *self = State::Negotiated(agent.into());
                 json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"ray-task","version":env!("CARGO_PKG_VERSION")}})
             }
             _ if !matches!(self, State::Ready(_)) => return Some(error(id, -32600, "Initialize the session first")),
@@ -84,7 +114,7 @@ impl State {
                 };
                 let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
                 let State::Ready(agent) = self else { unreachable!() };
-                match ipc::dispatch(op, args, agent) {
+                match ipc::dispatch(op, args, agent, opts.wsl) {
                     Ok(result) => json!({"content":[{"type":"text","text":result.to_string()}],"structuredContent":result,"isError":false}),
                     Err(e) => json!({"content":[{"type":"text","text":e}],"isError":true}),
                 }
@@ -95,10 +125,11 @@ impl State {
     }
 }
 
-pub fn serve(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+pub fn serve(input: impl BufRead, mut output: impl Write, argv: &[String]) -> io::Result<()> {
+    let opts = Options::parse(argv)?;
     let mut state = State::default();
     for line in input.lines() {
-        if let Some(response) = state.handle(&line?) {
+        if let Some(response) = state.handle(&line?, &opts) {
             writeln!(output, "{response}")?;
             output.flush()?;
         }

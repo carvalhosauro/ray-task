@@ -23,13 +23,13 @@ pub fn request_palette(db: &Path) -> Result<bool> {
     }
 }
 
-pub(super) fn dispatch(op: &str, mut args: Value, default_agent: &str) -> Result<Value> {
+pub(super) fn dispatch(op: &str, mut args: Value, default_agent: &str, wsl: Option<&str>) -> Result<Value> {
     if MUTATIONS.contains(&op) && args.is_object() && args.get("agent").is_none() {
-        args["agent"] = json!(std::env::var("RAY_TASK_AGENT").unwrap_or_else(|_| default_agent.into()));
+        args["agent"] = json!(default_agent);
     }
     validate(op, &args)?;
     if op == "log" {
-        super::git::resolve(&mut args)?;
+        super::git::resolve(&mut args, wsl)?;
     }
     let paths = Paths::from_env();
     let _gate = paths::command_gate(&paths.db).map_err(err)?;

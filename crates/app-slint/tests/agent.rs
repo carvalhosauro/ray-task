@@ -263,6 +263,115 @@ fn mcp_session_uses_stdio_and_shares_state_with_cli() {
     assert_eq!(run(dir.path(), &["get", "1"])["claimed_by"], "agent-a");
 }
 
+fn wsl_call(mut cmd: Command, tool: &str, args: Value) -> std::process::Child {
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for msg in [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"fallback"}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":args}}),
+    ] {
+        writeln!(input, "{msg}").unwrap();
+    }
+    child
+}
+
+fn wsl_result(child: std::process::Child) -> Value {
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let rows: Vec<Value> = String::from_utf8(out.stdout).unwrap().lines().map(|s| serde_json::from_str(s).unwrap()).collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1]["id"], 2);
+    rows[1]["result"].clone()
+}
+
+#[test]
+fn wsl_clients_share_tasks_and_keep_separate_identities() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |agent, tool, args| {
+        let mut cmd = cli(dir, &["mcp", "--agent", agent, "--wsl", "Ubuntu-24.04"]);
+        cmd.env("RAY_TASK_AGENT", "ignored");
+        wsl_result(wsl_call(cmd, tool, args))
+    };
+    let added = call("codex", "ray_task_add", json!({"title":"Revisão do código"}));
+    assert_eq!(added["structuredContent"]["id"], 1);
+    assert_eq!(call("codex", "ray_task_start", json!({"id":1}))["structuredContent"]["claimed_by"], "codex");
+    assert_eq!(call("claude-code", "ray_task_complete", json!({"id":1}))["isError"], true);
+    assert_eq!(call("claude-code", "ray_task_get", json!({"id":1}))["structuredContent"]["title"], "Revisão do código");
+    assert_eq!(call("codex", "ray_task_log", json!({"id":1,"message":"Pronto"}))["isError"], false);
+    for repo in [".", "C:/app", "//server/share"] {
+        assert_eq!(call("codex", "ray_task_log", json!({"id":1,"message":"Inválido","repo":repo}))["isError"], true);
+    }
+    let events = run(dir, &["history", "1"]);
+    assert_eq!(events["events"].as_array().unwrap().len(), 3);
+    assert_eq!(events["events"][0]["agent"], "codex");
+    assert_eq!(events["events"][0]["message"], "Pronto");
+}
+
+#[test]
+fn invalid_mcp_settings_fail_before_opening_the_database() {
+    let temp = tempfile::tempdir().unwrap();
+    for flags in [
+        &["--wsl"][..],
+        &["--wsl", ""],
+        &["--wsl", "--exec"],
+        &["--wsl", "Ubuntu", "--wsl", "Debian"],
+        &["--agent", " "],
+        &["--agent", "a", "--agent", "b"],
+        &["--unknown", "x"],
+    ] {
+        let out = cli(temp.path(), &["mcp"]).args(flags).output().unwrap();
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8(out.stderr).unwrap().contains("Uso: ray-task mcp"));
+    }
+    assert!(!temp.path().join("ray-task.db").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn wsl_git_uses_the_selected_distribution_and_literal_linux_paths() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let repo = dir.join("código $(exit 1)");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-b", "feat/wsl"]);
+    git(&repo, &["commit", "--allow-empty", "-m", "start"]);
+    git(&repo, &["update-ref", "refs/pull/9/head", "HEAD"]);
+    let exe = dir.join("wsl.exe");
+    std::fs::write(
+        &exe,
+        r#"#!/bin/sh
+set -eu
+[ "$1" = "--distribution" ] && [ "$2" = "Minha Distro" ] && [ "$3" = "--exec" ] || exit 2
+shift 3
+export GIT_DIR=/invalid
+exec "$@"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+    run(dir, &["add", "test"]);
+    let log = || {
+        let mut cmd = cli(dir, &["mcp", "--wsl", "Minha Distro", "--agent", "claude-code"]);
+        cmd.env("PATH", format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()));
+        wsl_result(wsl_call(cmd, "ray_task_log", json!({"id":1,"message":"Capturado","repo":repo})))
+    };
+    let entry = &log()["structuredContent"];
+    assert_eq!(entry["branch"], "feat/wsl");
+    assert_eq!(entry["commit"], git(&repo, &["rev-parse", "HEAD"]));
+    assert_eq!(entry["pr"], "#9");
+    assert_eq!(entry["agent"], "claude-code");
+    std::fs::write(&exe, "#!/bin/sh\nexit 2\n").unwrap();
+    assert_eq!(log()["isError"], true);
+    let history = run(dir, &["history", "1"]);
+    assert_eq!(history["events"].as_array().unwrap().len(), 2);
+    assert_eq!(history["events"][0]["branch"], "feat/wsl");
+    assert!(!history.to_string().contains("$(exit 1)"));
+}
+
 #[test]
 fn running_desktop_observes_claims_and_keeps_its_own_edits() {
     i_slint_backend_testing::init_no_event_loop();
@@ -297,7 +406,13 @@ fn running_desktop_observes_claims_and_keeps_its_own_edits() {
     let launcher = ui.global::<ray_task::Launcher>();
     assert!(launcher.get_visible() && launcher.get_compact());
     launcher.invoke_dismiss();
-    result(live(&["start", "1", "--agent", "codex"]));
+    let cmd = cli(dir.path(), &["mcp", "--wsl", "Ubuntu", "--agent", "codex"]);
+    let mut child = wsl_call(cmd, "ray_task_start", json!({"id":1}));
+    while child.try_wait().unwrap().is_none() {
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(45));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(wsl_result(child)["isError"], false);
     assert!(ui.get_tasks().row_data(0).unwrap().meta.contains("Codex"));
     assert!(!live(&["start", "1", "--agent", "other"]).status.success());
     actions.invoke_move_selection(1);

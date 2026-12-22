@@ -108,6 +108,8 @@ ray-task history --today --json
 
 Replace `42` with a task ID from the list. Add `--git` to `log` to capture the current branch and commit automatically. MCP clients can pass an absolute working directory as `repo`. See [the agent guide](docs/agents.md) for build instructions, a sandbox example, and MCP client setup.
 
+**Windows desktop with Codex or Claude Code in WSL2** — [Register the Windows executable in WSL2](docs/agents.md#windows-desktop-with-agents-in-wsl2) to share your desktop list and capture Git references from Linux repositories.
+
 ## Install
 
 **Linux and macOS**

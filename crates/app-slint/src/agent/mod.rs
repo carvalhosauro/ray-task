@@ -179,6 +179,10 @@ const TOOLS: &[Tool] = &[
     ("history", "Recent activity, newest first. The default limit is 100.", &[], &["id", "today", "limit"]),
 ];
 
+fn valid_agent(s: &str) -> bool {
+    !s.is_empty() && s == s.trim() && s.chars().count() <= 64 && !s.chars().any(char::is_control)
+}
+
 fn validate(op: &str, args: &Value) -> Result<()> {
     let (_, _, required, optional) = TOOLS.iter().find(|t| t.0 == op).ok_or_else(|| format!("Comando desconhecido: {op}"))?;
     let object = args.as_object().ok_or("Argumentos devem ser um objeto.")?;
@@ -195,12 +199,9 @@ fn validate(op: &str, args: &Value) -> Result<()> {
             "id" => v.as_i64().is_some_and(|n| n > 0),
             "limit" => v.as_i64().is_some_and(|n| (1..=1000).contains(&n)),
             "today" => v.is_boolean(),
-            "repo" => v.as_str().is_some_and(|s| std::path::Path::new(s).is_absolute()),
             "files" => v.as_array().is_some_and(|files| files.iter().all(|f| f.as_str().is_some_and(|s| !s.trim().is_empty()))),
             "status" => matches!(v.as_str(), Some("all" | "done" | "open" | "blocked" | "in_progress")),
-            "agent" => {
-                v.as_str().is_some_and(|s| !s.is_empty() && s == s.trim() && s.chars().count() <= 64 && !s.contains(char::is_control))
-            }
+            "agent" => v.as_str().is_some_and(valid_agent),
             _ => v.as_str().is_some_and(|s| !s.trim().is_empty()),
         };
         if !valid {

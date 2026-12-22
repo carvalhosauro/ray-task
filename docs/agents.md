@@ -108,6 +108,32 @@ For clients that accept an `mcpServers` JSON configuration, use the following en
 
 The server uses standard input and output. It exposes the tools above through `tools/list` and `tools/call`. For example, pass `{"id":1,"message":"Login tested","files":["tests/login.rs"],"commit":"abc123"}` to `ray_task_log`. IDs and limits are integers. The project argument is a string. Successful results include JSON text and `structuredContent`. Check `isError` before acting on a tool result.
 
+## Windows desktop with agents in WSL2
+
+Use the **Windows executable** for both MCP clients inside WSL2. It runs under your Windows account and opens the same list as the desktop, even when the window is closed. With the window open, writes go through the desktop and update the list in place. Communication uses standard input and output. No network service or separate Linux installation is required.
+
+In the WSL2 distribution where your agents run, locate the installed executable. For a portable download, set `exe` to the actual path under `/mnt/c` instead. Check that the build lists `mcp --wsl` support before registering it.
+
+```bash
+exe="$(command -v ray-task.exe || printf '%s' '/mnt/c/Program Files/ray-task/bin/ray-task.exe')"
+"$exe" --help | grep -- --wsl
+```
+
+If the check prints nothing, update the Windows build or correct the path first. If Windows programs cannot run at all, check [WSL interoperability](https://learn.microsoft.com/en-us/windows/wsl/filesystems#run-windows-tools-from-linux). Keep the default data directory. Opening the Windows database directly from Linux or forwarding a Linux `RAY_TASK_DATA_DIR` through `WSLENV` can lead to locking problems or a separate list.
+
+Register each trusted client **from WSL2**. If `ray-task` is already registered, inspect its configuration first and update the existing command and arguments. These commands are for a new registration.
+
+```bash
+codex mcp add ray-task -- "$exe" mcp --wsl "$WSL_DISTRO_NAME" --agent codex
+claude mcp add --scope user --transport stdio ray-task -- "$exe" mcp --wsl "$WSL_DISTRO_NAME" --agent claude-code
+```
+
+Start fresh sessions and compare `ray_task_list` with the desktop. To verify live updates, create a test task in the desktop, ask Codex to claim it and ask Claude Code to read its context. The desktop and Claude Code should both show `codex` as the owner. The server's `--agent` overrides `RAY_TASK_AGENT` and the client name. An explicit tool argument still takes precedence.
+
+For `ray_task_log`, pass a Linux path such as `/home/ana/projects/store` in `repo`. The server uses `wsl.exe` to run Git in the configured distribution. Only this optional lookup requires Git in WSL. An invalid path or failed lookup leaves the history unchanged. Other calls stay in Windows. Register again if the distribution name or executable path changes.
+
+For a disposable end-to-end check from a source checkout in WSL2, run `python3 scripts/test-wsl.py "$exe"`. The script verifies a temporary Windows database before writing, creates a temporary Linux Git repository and checks ownership, history, Git references and completion via MCP and the Windows CLI. It leaves your client registrations unchanged.
+
 ## Local data and privacy
 
 Agent names are coordination labels. Any client with access to this executable and database can read tasks and act under any name. Connect trusted clients only. They may send tool results to their model provider.

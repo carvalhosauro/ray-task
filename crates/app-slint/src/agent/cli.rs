@@ -17,8 +17,9 @@ const HELP: &str = "ray-task — sem argumentos abre o aplicativo
   ray-task unblock ID
   ray-task log ID MENSAGEM [--git | --repo DIRETÓRIO] [--branch NOME] [--pr REF] [--commit REF] [--file CAMINHO]...
   ray-task history [ID] [--today] [--limit 1..1000]
-  ray-task mcp
+  ray-task mcp [--agent NOME] [--wsl DISTRIBUIÇÃO]
 
+Use --wsl no executável do Windows para consultar repositórios Git na distribuição do agente.
 Use --git para capturar a branch, o commit e o PR local do diretório atual.
 Use --json para saída estruturada e --agent NOME ou RAY_TASK_AGENT para identificar quem alterou a tarefa.";
 
@@ -42,8 +43,8 @@ pub fn run(mut argv: Vec<String>) -> i32 {
             println!("ray-task {}", env!("CARGO_PKG_VERSION"));
             return 0;
         }
-        Some("mcp") if argv.len() == 1 => {
-            return match mcp::serve(io::stdin().lock(), io::stdout().lock()) {
+        Some("mcp") => {
+            return match mcp::serve(io::stdin().lock(), io::stdout().lock(), &argv[1..]) {
                 Ok(()) => 0,
                 Err(e) => {
                     eprintln!("{e}");
@@ -54,7 +55,9 @@ pub fn run(mut argv: Vec<String>) -> i32 {
         _ => {}
     }
     let details = argv.first().is_some_and(|s| s == "get");
-    match parse(argv).and_then(|(op, args)| ipc::dispatch(&op, args, "cli")) {
+    match parse(argv)
+        .and_then(|(op, args)| ipc::dispatch(&op, args, &std::env::var("RAY_TASK_AGENT").unwrap_or_else(|_| "cli".into()), None))
+    {
         Ok(value) => {
             let mut out = if json { value.to_string() } else { human(&value) };
             if details && !json {
