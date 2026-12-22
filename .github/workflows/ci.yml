@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -47,6 +47,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      - name: Verify the Apple Silicon build on the Intel runner
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo build --locked -p ray-task --target aarch64-apple-darwin
+          lipo target/aarch64-apple-darwin/debug/ray-task -verify_arch arm64
 
   msrv:
     runs-on: ubuntu-latest
@@ -75,7 +81,9 @@ jobs:
       - uses: taiki-e/install-action@cargo-llvm-cov
       - uses: Swatinem/rust-cache@v2
       # Floor ratchets up only; see CONTRIBUTING.md "Coverage".
-      - run: cargo llvm-cov --workspace --lcov --output-path lcov.info --fail-under-lines 93
+      - run: cargo llvm-cov --workspace --no-report
+      - run: cargo llvm-cov report --summary-only
+      - run: cargo llvm-cov report --lcov --output-path lcov.info --fail-under-lines 94
       - uses: actions/upload-artifact@v4
         with:
           name: lcov

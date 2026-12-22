@@ -2,6 +2,10 @@ use crate::model::{ProjectId, TagId, TaskId};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DomainError {
+    #[error("Tarefa {0} já concluída.")]
+    AlreadyDone(TaskId),
+    #[error("Tarefa {0} está em andamento com {1}.")]
+    Claimed(TaskId, String),
     #[error("O título não pode ficar vazio.")]
     EmptyTitle,
     #[error("O nome não pode ficar vazio.")]

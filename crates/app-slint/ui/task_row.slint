@@ -510,6 +510,8 @@ export component TaskRow inherits Rectangle {
                                 Rectangle { horizontal-stretch: 1; }
                                 if !root.expanded && root.item.meta != "" : Text {
                                     text: root.item.meta;
+                                    max-width: 250px;
+                                    overflow: elide;
                                     font-size: 13px;
                                     color: root.item.tone == 2 ? Theme.red : root.item.tone == 1 ? Theme.orange : Theme.sub;
                                     vertical-alignment: center;

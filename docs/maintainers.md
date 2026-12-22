@@ -5,7 +5,7 @@
    Needed because tags pushed with the default `GITHUB_TOKEN` do not trigger the release workflow.
 2. **Squash merge only**: Settings → General → Pull Requests. Allow squash merging only; default message "Pull request title".
 3. **Branch protection on `main`**: Settings → Rules → new ruleset for `main`. Require a PR, require status checks
-   `fmt`, `clippy`, `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)`, `msrv`, `scripts`, `coverage`, `deny`, `conventional`; block force pushes.
+   `fmt`, `clippy`, `test (ubuntu-latest)`, `test (macos-15-intel)`, `test (windows-latest)`, `msrv`, `scripts`, `coverage`, `deny`, `conventional`; block force pushes.
 4. **Private vulnerability reporting**: Settings → Code security → enable.
 5. **Social preview**: Settings → General → Social preview → upload `docs/assets/social-preview.png`.
 6. **Topics**: `todo`, `rust`, `slint`, `desktop-app`, `productivity`, `local-first`, `keyboard-first`, `sqlite`.

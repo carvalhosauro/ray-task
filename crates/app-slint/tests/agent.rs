@@ -1,0 +1,288 @@
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+
+use ray_core::{
+    db,
+    writer::{SqliteSink, Writer},
+    Store, SystemClock,
+};
+use ray_task::{bind, controller::Controller, paths, Actions, AppWindow};
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Model};
+
+fn cli(dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ray-task"));
+    cmd.env("RAY_TASK_DATA_DIR", dir).env_remove("RAY_TASK_AGENT").env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").args(args);
+    cmd
+}
+
+fn result(out: Output) -> Value {
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn run(dir: &Path, args: &[&str]) -> Value {
+    result(cli(dir, args).arg("--json").output().unwrap())
+}
+
+#[test]
+fn cli_roundtrip_ownership_and_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let mut conn = db::open(&dir.join("ray-task.db")).unwrap();
+    let mut store = Store::new(db::load(&conn).unwrap(), Box::new(SystemClock));
+    store.create_project("Backend").unwrap();
+    db::apply_all(&mut conn, &store.take_ops()).unwrap();
+    drop(conn);
+    assert_eq!(run(dir, &["projects"])["projects"][0]["name"], "Backend");
+    let created = run(dir, &["add", "Revisar integração", "--project", "backend"]);
+    assert_eq!(created, run(dir, &["get", "1"]));
+    assert_eq!(created["project_id"], 1);
+    let start = run(dir, &["start", "1", "--agent", "a"]);
+    assert_eq!(start["status"], "in_progress");
+    assert_eq!(run(dir, &["list", "--project", "1", "--status", "in_progress"])["tasks"][0], start);
+    assert_eq!(run(dir, &["list", "--status", "open"])["tasks"], json!([]));
+    let plain = |args: &[&str]| String::from_utf8(cli(dir, args).output().unwrap().stdout).unwrap();
+    assert!(plain(&["projects"]).contains("#1  Backend"));
+    assert!(plain(&["get", "1"]).contains("[Backend]  @a"));
+    assert!(plain(&["--help"]).contains("ray-task mcp"));
+    assert!(plain(&["--version"]).contains(env!("CARGO_PKG_VERSION")));
+    assert_eq!(result(cli(dir, &["--json", "add", "--", "--json"]).output().unwrap())["title"], "--json");
+    run(dir, &["start", "1", "--agent", "a"]);
+    for op in ["start", "complete", "release", "reopen"] {
+        let out = cli(dir, &[op, "1", "--agent", "b", "--json"]).output().unwrap();
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(serde_json::from_slice::<Value>(&out.stderr).unwrap()["error"].is_string());
+    }
+    run(dir, &["release", "1", "--agent", "a"]);
+    run(dir, &["start", "1", "--agent", "b"]);
+    let log = cli(dir, &["log", "1", "Tudo certo", "--file", "a.rs", "--file", "b.rs", "--commit", "abc", "--json"])
+        .env("RAY_TASK_AGENT", "b")
+        .output()
+        .unwrap();
+    assert_eq!(result(log)["agent"], "b");
+    assert_eq!(run(dir, &["complete", "1", "--agent", "b"])["status"], "done");
+    run(dir, &["complete", "1", "--agent", "b"]);
+    let history = run(dir, &["history", "1", "--limit", "10"]);
+    assert_eq!(history["events"].as_array().unwrap().len(), 6);
+    let event = &history["events"][1];
+    assert_eq!(event["files"], json!(["a.rs", "b.rs"]));
+    assert_eq!(event["commit"], "abc");
+    assert_eq!(event["message"], "Tudo certo");
+    assert_eq!(run(dir, &["reopen", "1"])["status"], "open");
+    let human = cli(dir, &["history", "--today"]).output().unwrap();
+    assert!(String::from_utf8(human.stdout).unwrap().contains("Tudo certo  abc  a.rs  b.rs"));
+}
+
+#[test]
+fn invalid_cli_inputs_do_not_mutate_and_legacy_lock_prevents_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let legacy = paths::acquire_lock(&dir.join("ray-task.lock")).unwrap();
+    assert!(!cli(dir, &["add", "Bloqueada"]).output().unwrap().status.success());
+    assert!(!dir.join("ray-task.db").exists());
+    drop(legacy);
+    for args in [
+        &["add"][..],
+        &["add", " "],
+        &["add", "duas", "palavras"],
+        &["add", "a", "--project", "não existe"],
+        &["get", "z"],
+        &["start"],
+        &["get", "0"],
+        &["complete", "42"],
+        &["history", "--limit", "0"],
+        &["log", "1"],
+        &["list", "--status", "fake"],
+        &["list", "--today"],
+        &["projects", "--unknown", "x"],
+        &["list", "--project"],
+        &["history", "--today", "--today"],
+        &["nope"],
+    ] {
+        let out = cli(dir, args).arg("--json").output().unwrap();
+        assert!(!out.status.success(), "{args:?}");
+        assert!(serde_json::from_slice::<Value>(&out.stderr).unwrap()["error"].is_string());
+    }
+    assert_eq!(run(dir, &["history"])["events"], json!([]));
+}
+
+#[test]
+fn two_processes_can_create_but_only_one_can_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let race = |a: &[&str], b: &[&str]| {
+        let spawn = |args: &[&str]| cli(dir, args).arg("--json").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let left = spawn(a);
+        let right = spawn(b);
+        [left.wait_with_output().unwrap(), right.wait_with_output().unwrap()]
+    };
+    let [a, b] = race(&["add", "um"], &["add", "dois"]);
+    assert_ne!(result(a)["id"], result(b)["id"]);
+    let [a, b] = race(&["start", "1", "--agent", "a"], &["start", "1", "--agent", "b"]);
+    assert_ne!(a.status.success(), b.status.success());
+    assert_eq!(run(dir, &["history", "1"])["events"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn mcp_session_uses_stdio_and_shares_state_with_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mcp = cli(dir.path(), &["mcp"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = mcp.stdin.take().unwrap();
+    writeln!(input, "invalid").unwrap();
+    for msg in [
+        json!({"id":0,"method":"tools/list"}),
+        json!({"id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent-a","version":"1"}}}),
+        json!({"method":"notifications/initialized"}),
+        json!({"id":2,"method":"tools/list"}),
+        json!({"id":"add","method":"tools/call","params":{"name":"ray_task_add","arguments":{"title":"Via MCP"}}}),
+        json!({"id":4,"method":"tools/call","params":{"name":"ray_task_start","arguments":{"id":1}}}),
+        json!({"id":5,"method":"tools/call","params":{"name":"ray_task_log","arguments":{"id":1,"message":"ok","files":[false]}}}),
+        json!({"id":6,"method":"tools/call","params":{"name":"ray_task_fake"}}),
+        json!({"id":7,"method":"ping"}),
+    ] {
+        let mut msg = msg;
+        msg["jsonrpc"] = json!("2.0");
+        writeln!(input, "{msg}").unwrap();
+    }
+    drop(input);
+    let out = mcp.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let rows: Vec<Value> = String::from_utf8(out.stdout).unwrap().lines().map(|s| serde_json::from_str(s).unwrap()).collect();
+    assert_eq!(rows.len(), 9);
+    assert_eq!(rows[0]["error"]["code"], -32700);
+    assert_eq!(rows[1]["error"]["code"], -32600);
+    assert_eq!(rows[2]["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(rows[3]["result"]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(rows[4]["id"], "add");
+    assert_eq!(rows[4]["result"]["structuredContent"]["id"], 1);
+    assert_eq!(rows[5]["result"]["structuredContent"]["claimed_by"], "agent-a");
+    assert_eq!(rows[6]["result"]["isError"], true);
+    assert_eq!(rows[7]["error"]["code"], -32602);
+    assert_eq!(rows[8]["result"], json!({}));
+    assert_eq!(run(dir.path(), &["get", "1"])["claimed_by"], "agent-a");
+}
+
+#[test]
+fn running_desktop_observes_claims_and_keeps_its_own_edits() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("ray-task.db");
+    let _owner = paths::acquire_lock(&db.with_extension("owner")).unwrap();
+    let conn = db::open(&db).unwrap();
+    let store = Store::new(db::load(&conn).unwrap(), Box::new(SystemClock));
+    let writer = Writer::spawn(SqliteSink(conn), |_| {});
+    let handle = writer.handle();
+    let ui = AppWindow::new().unwrap();
+    let mut binding = bind::bind(&ui, Controller::new(store, Box::new(move |ops| handle.send(ops))), Box::new(|| {}));
+    binding.start_agent_commands(&db, writer.handle());
+    let actions = ui.global::<Actions>();
+    actions.invoke_select_nav(2);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+    let live = |args: &[&str]| {
+        let mut child = cli(dir.path(), args).arg("--json").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        while child.try_wait().unwrap().is_none() {
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(45));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        child.wait_with_output().unwrap()
+    };
+    actions.invoke_commit_new("Local".into());
+    result(live(&["start", "1", "--agent", "codex"]));
+    assert!(ui.get_tasks().row_data(0).unwrap().meta.contains("codex"));
+    assert!(!live(&["start", "1", "--agent", "other"]).status.success());
+    result(live(&["add", "Remota"]));
+    assert_eq!(ui.get_tasks().row_count(), 2);
+    actions.invoke_commit_new("Outra".into());
+    result(live(&["complete", "1", "--agent", "codex"]));
+    assert_eq!(ui.get_tasks().row_count(), 2);
+    let list = run(dir.path(), &["list"]);
+    assert_eq!(list["tasks"][0]["status"], "done");
+    assert_eq!(list["tasks"][1]["title"], "Remota");
+    assert_eq!(list["tasks"][2]["title"], "Outra");
+    assert_eq!(writer.shutdown(Duration::from_secs(2)), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn local_notification_wakes_the_listener_and_cleans_up_on_drop() {
+    use std::os::unix::net::UnixDatagram;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ray-task.db");
+    let socket = path.with_extension("notify");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let listener = ray_task::agent::Listener::start(&path, move || tx.send(()).is_ok()).unwrap();
+    UnixDatagram::unbound().unwrap().send_to(&[1], &socket).unwrap();
+    rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    drop(listener);
+    assert!(!socket.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cli_follows_the_desktop_xdg_database_and_runtime_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = cli(dir.path(), &["projects", "--json"]);
+    cmd.env_remove("RAY_TASK_DATA_DIR")
+        .env("XDG_DATA_HOME", dir.path().join("data"))
+        .env("XDG_STATE_HOME", dir.path().join("state"))
+        .env("XDG_RUNTIME_DIR", dir.path().join("run"));
+    assert_eq!(result(cmd.output().unwrap())["projects"], json!([]));
+    assert!(dir.path().join("data/ray-task/ray-task.db").exists());
+    assert!(dir.path().join("run/ray-task.lock").exists());
+}
+
+#[test]
+fn agent_changes_preserve_desktop_notes_due_time_and_tags() {
+    use ray_core::{Due, View};
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("ray-task.db")).unwrap();
+    let mut store = Store::new(db::load(&conn).unwrap(), Box::new(SystemClock));
+    let project = store.create_project("Testes").unwrap();
+    let tag = store.ensure_tag(project, "cli").unwrap();
+    let task = store.create_task(View::Project(project), "Contrato").unwrap();
+    store.update_text(task, "Contrato", "Revisar notas").unwrap();
+    store.add_tag(task, tag).unwrap();
+    store.set_due(task, Some(Due { date: "2027-01-01".parse().unwrap(), time: Some("16:30".parse().unwrap()) })).unwrap();
+    db::apply_all(&mut conn, &store.take_ops()).unwrap();
+    drop(conn);
+    let dir = dir.path();
+    run(dir, &["start", "1"]);
+    let row = run(dir, &["complete", "1"]);
+    assert_eq!(row["tag_ids"], json!([tag]));
+    assert_eq!(row["due_time"], "16:30");
+    assert_eq!(row["notes"], "Revisar notas");
+    let get = cli(dir, &["get", "1"]).output().unwrap();
+    let plain = String::from_utf8(get.stdout).unwrap();
+    assert!(plain.contains("2027-01-01 16:30"));
+    assert!(plain.contains("Revisar notas"));
+}
+
+#[test]
+fn mcp_handles_bad_envelopes_and_negotiates_a_supported_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mcp = cli(dir.path(), &["mcp"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    mcp.stdin
+        .take()
+        .unwrap()
+        .write_all(
+            br#"{"jsonrpc":"2.0","method":"ping","id":false}
+{"jsonrpc":"2.0","method":"initialize","id":1,"params":{}}
+{"jsonrpc":"2.0","method":"initialize","id":2,"params":{"protocolVersion":"unknown"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","method":"unknown","id":3}
+{"jsonrpc":"2.0","method":"tools/call","id":4,"params":{"name":"ray_task_list"}}
+"#,
+        )
+        .unwrap();
+    let out = mcp.wait_with_output().unwrap();
+    let rows: Vec<Value> = String::from_utf8(out.stdout).unwrap().lines().map(|s| serde_json::from_str(s).unwrap()).collect();
+    assert_eq!(rows[0]["error"]["code"], -32600);
+    assert_eq!(rows[1]["error"]["code"], -32602);
+    assert_eq!(rows[2]["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(rows[3]["error"]["code"], -32601);
+    assert_eq!(rows[4]["result"]["structuredContent"]["tasks"], json!([]));
+}

@@ -71,6 +71,27 @@ pub struct Binding {
 }
 
 impl Binding {
+    pub fn start_agent_commands(&mut self, db: &std::path::Path, writer: ray_core::writer::WriterHandle) {
+        let inbox = crate::agent::Inbox::new(db);
+        let s = self.shared.clone();
+        let Some(ui) = s.ui.upgrade() else { return };
+        ui.global::<Actions>().on_agent_request(move || match inbox.poll(&writer, |id| s.ctrl.borrow().is_deleting(id)) {
+            Ok(Some(task)) => update(&s, |c| c.accept_agent_task(task)),
+            Ok(None) => {}
+            Err(e) => tracing::warn!(%e, "comando de agente"),
+        });
+        // Verificação de reserva para uma notificação perdida durante a abertura.
+        let interval = if cfg!(unix) && db.with_extension("notify").exists() { Duration::from_secs(1) } else { Duration::from_millis(40) };
+        let timer = Rc::new(Timer::default());
+        let weak = ui.as_weak();
+        timer.start(TimerMode::Repeated, interval, move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<Actions>().invoke_agent_request();
+            }
+        });
+        self._timers.push(timer);
+    }
+
     pub fn controller(&self) -> Ref<'_, Controller> {
         self.shared.ctrl.borrow()
     }

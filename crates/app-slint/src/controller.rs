@@ -315,7 +315,13 @@ impl Controller {
 
     fn row(&self, task: &Task, group: (String, String), now: NaiveDateTime) -> Row {
         let project = task.project_id.and_then(|id| self.store.project(id));
-        let (meta, tone) = present::meta(task.due, now, self.view);
+        let (mut meta, tone) = present::meta(task.due, now, self.view);
+        if let Some(owner) = &task.claimed_by {
+            if !meta.is_empty() {
+                meta.push_str(" · ");
+            }
+            meta.push_str(&format!("Em andamento · {owner}"));
+        }
         let (time_label, time_tone) = present::time_label(task.due, now);
         let (date_label, date_tone) = match task.due {
             Some(d) => (present::date_label(d.date, now.date()), if d.date < now.date() { Tone::Late } else { Tone::Normal }),
@@ -648,6 +654,16 @@ impl Controller {
     }
 
     // ---------- tarefas ----------
+
+    pub(crate) fn is_deleting(&self, id: TaskId) -> bool {
+        self.exits.phase(&id) == Some(&Exit::Deleting)
+    }
+
+    pub(crate) fn accept_agent_task(&mut self, task: Task) {
+        self.exits.cancel(&task.id);
+        self.store.accept_committed_task(task);
+        self.drop_stale_focus();
+    }
 
     pub fn start_adding(&mut self) {
         self.adding = true;

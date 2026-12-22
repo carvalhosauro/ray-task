@@ -11,11 +11,18 @@ use crate::ops::WriteOp;
 /// Destino das gravações. Em produção é o SQLite; nos testes, um disco falso.
 pub trait Sink: Send + 'static {
     fn apply(&mut self, op: &WriteOp) -> Result<(), String>;
+    fn database(&mut self) -> Option<&mut Connection> {
+        None
+    }
 }
 
 pub struct SqliteSink(pub Connection);
 
 impl Sink for SqliteSink {
+    fn database(&mut self) -> Option<&mut Connection> {
+        Some(&mut self.0)
+    }
+
     fn apply(&mut self, op: &WriteOp) -> Result<(), String> {
         db::apply(&mut self.0, op).map_err(|e| e.to_string())
     }
@@ -29,8 +36,11 @@ pub enum WriterEvent {
     Recovered,
 }
 
+type Command = Box<dyn FnOnce(Option<&mut Connection>) + Send>;
+
 enum Msg {
     Ops(Vec<WriteOp>),
+    Command(Command),
     Retry,
     Shutdown(Sender<usize>),
 }
@@ -41,6 +51,18 @@ pub struct WriterHandle {
 }
 
 impl WriterHandle {
+    /// Executa depois das gravações anteriores. Nunca deixa uma alteração externa
+    /// ultrapassar uma edição da janela que ainda não foi gravada.
+    pub fn command<T: Send + 'static>(&self, run: impl FnOnce(&mut Connection) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+        let (tx, rx) = mpsc::channel();
+        let command = Box::new(move |conn: Option<&mut Connection>| {
+            let result = conn.ok_or_else(|| "Há gravações pendentes. Tente novamente.".to_string()).and_then(run);
+            let _ = tx.send(result);
+        });
+        self.tx.send(Msg::Command(command)).map_err(|_| "Thread de escrita encerrada.")?;
+        rx.recv().map_err(|_| "Thread de escrita encerrada.")?
+    }
+
     pub fn send(&self, ops: Vec<WriteOp>) {
         if ops.is_empty() {
             return;
@@ -94,6 +116,10 @@ fn run<S: Sink>(mut sink: S, rx: Receiver<Msg>, on_event: impl Fn(WriterEvent)) 
     let mut failing = false;
     for msg in rx {
         let ack = match msg {
+            Msg::Command(command) => {
+                command(if queue.is_empty() { sink.database() } else { None });
+                continue;
+            }
             Msg::Ops(ops) => {
                 queue.extend(ops);
                 None

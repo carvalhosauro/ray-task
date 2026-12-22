@@ -34,3 +34,8 @@ include = [
 libfontconfig1-dev = "*"
 libxkbcommon-dev = "*"
 libwayland-dev = "*"
+
+# Cross-compile on Intel when hosted macOS ARM runners lack capacity.
+# dist 0.33 otherwise selects the retired macos-14 image for Apple Silicon.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15-intel"

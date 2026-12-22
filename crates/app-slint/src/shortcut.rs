@@ -1,4 +1,4 @@
-//! Atalho no menu do sistema na primeira execução: os instaladores de uma linha
+//! Atalho e ícones no menu do sistema: os instaladores de uma linha
 //! (`curl | sh`, `irm | iex`) só copiam o binário, e o app ficava invisível no menu.
 
 use std::io;
@@ -73,18 +73,28 @@ mod platform {
 
     pub fn ensure(s: &Shortcut) -> io::Result<Outcome> {
         let entry = s.data_dir.join("applications").join("ray-task.desktop");
-        if entry.exists() {
+        let launcher = desktop_entry(&s.exe);
+        let installed = entry.try_exists()?;
+        // Só gerenciamos os ícones do nosso próprio atalho.
+        if installed && fs::read_to_string(&entry)? != launcher {
             return Ok(Outcome::AlreadyPresent);
         }
         for (size, png) in ICONS {
             let icon = s.data_dir.join(format!("icons/hicolor/{size}x{size}/apps/ray-task.png"));
-            if !icon.exists() {
-                fs::create_dir_all(icon.parent().expect("caminho com pasta"))?;
-                fs::write(&icon, png)?;
+            match fs::symlink_metadata(&icon) {
+                Ok(meta) if !meta.is_file() => continue,
+                Ok(meta) if meta.len() == png.len() as u64 && fs::read(&icon)? == png => continue,
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => fs::create_dir_all(icon.parent().expect("caminho com pasta"))?,
+                Err(e) => return Err(e),
             }
+            fs::write(&icon, png)?;
+        }
+        if installed {
+            return Ok(Outcome::AlreadyPresent);
         }
         fs::create_dir_all(entry.parent().expect("caminho com pasta"))?;
-        fs::write(&entry, desktop_entry(&s.exe))?;
+        fs::write(&entry, launcher)?;
         Ok(Outcome::Created)
     }
 

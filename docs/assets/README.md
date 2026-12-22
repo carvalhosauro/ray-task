@@ -28,22 +28,43 @@ Once it exists, uncomment the demo block at the top of the root `README.md`.
 
 ## App icon
 
-`icon.png` is the master (1890×1890). All app icons are derived from it:
+Edit [icon.svg](icon.svg). The window, desktop shortcuts, README and Windows
+installer use pre-rendered assets. To regenerate them from the repository root
+with Inkscape, ImageMagick 7 and Python 3, run the following in Bash.
 
 ```bash
+inkscape docs/assets/icon.svg -w 2048 -o docs/assets/icon.png
+for n in 16 32 48 64 128 256 512; do
+  magick docs/assets/icon.png -resize "${n}x${n}" -strip -depth 8 \
+    "PNG32:crates/app-slint/assets/icon/ray-task-$n.png"
+done
+
+# Package the exact PNGs in the ICO container. A size byte of 0 means 256 px.
 python3 - <<'PY'
-from PIL import Image
-src = Image.open('docs/assets/icon.png').convert('RGBA')
-for n in [16, 32, 48, 64, 128, 256, 512]:
-    src.resize((n, n), Image.LANCZOS).save(f'crates/app-slint/assets/icon/ray-task-{n}.png', optimize=True)
-src.resize((256, 256), Image.LANCZOS).save('crates/app-slint/wix/Product.ico',
-    sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+from pathlib import Path
+from struct import pack
+
+app = Path('crates/app-slint')
+sizes = [16, 32, 48, 64, 128, 256]
+directory = pack('<HHH', 0, 1, len(sizes))
+offset = 6 + 16 * len(sizes)
+payload = b''
+for n in sizes:
+    png = (app / f'assets/icon/ray-task-{n}.png').read_bytes()
+    directory += pack('<BBBBHHII', n % 256, n % 256, 0, 0, 1, 32, len(png), offset + len(payload))
+    payload += png
+(app / 'wix/Product.ico').write_bytes(directory + payload)
 PY
 ```
 
 ## Social preview
 
-`social-preview.png` is rendered from `social-preview.html` at 1280×640. Serve the repo root
-(`python3 -m http.server`), open the page at that viewport size and screenshot it.
-Chromium may tag the screenshot with its display ICC profile, which washes out the blue; convert it to sRGB before committing.
+`social-preview.png` is rendered from [social-preview.html](social-preview.html).
+From the repository root, run the following with Chrome or Chromium.
+
+```bash
+google-chrome --headless --force-color-profile=srgb --window-size=1280,640 \
+  --screenshot="$PWD/docs/assets/social-preview.png" "file://$PWD/docs/assets/social-preview.html"
+```
+
 Upload the PNG in GitHub Settings → General → Social preview.

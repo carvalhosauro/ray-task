@@ -12,6 +12,10 @@ use ray_task::{backend, bind, logging, AppWindow};
 use slint::ComponentHandle;
 
 fn main() -> Result<(), slint::PlatformError> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        std::process::exit(ray_task::agent::run(args));
+    }
     let started = Instant::now();
     let paths = Paths::from_env();
     let _log = logging::init(&paths.log_dir);
@@ -24,27 +28,29 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     let ui = AppWindow::new()?;
+    // O compositor associa a janela ao ray-task.desktop pelo ID antes de mostrá-la.
+    #[cfg(target_os = "linux")]
+    slint::set_xdg_app_id("ray-task")?;
+    #[cfg(target_os = "macos")]
+    set_dock_icon();
 
-    let _lock = match paths::acquire_lock(&paths.lock) {
-        Ok(lock) => lock,
-        Err(LockError::AlreadyRunning) => return fatal(&ui, "O ray-task já está aberto em outra janela.".into()),
-        Err(LockError::Io(e)) => return fatal(&ui, format!("Não foi possível criar o lock em {}:\n{e}", paths.lock.display())),
+    run_window(ui, &paths, started, Shortcut::from_env())
+}
+
+fn run_window(ui: AppWindow, paths: &Paths, started: Instant, shortcut: Option<Shortcut>) -> Result<(), slint::PlatformError> {
+    let (_owner, _lock, conn, snapshot) = match open_desktop(paths) {
+        Ok(opened) => opened,
+        Err(message) => {
+            tracing::error!(%message, path = %paths.db.display(), "abrir banco");
+            return fatal(&ui, message);
+        }
     };
-    if let Some(shortcut) = Shortcut::from_env() {
+    if let Some(shortcut) = shortcut {
         match shortcut.ensure() {
             Ok(outcome) => tracing::debug!(?outcome, "atalho no menu"),
             Err(e) => tracing::warn!(%e, "criar atalho no menu"),
         }
     }
-
-    let opened = db::open(&paths.db).and_then(|conn| db::load(&conn).map(|snapshot| (conn, snapshot)));
-    let (conn, snapshot) = match opened {
-        Ok(pair) => pair,
-        Err(e) => {
-            tracing::error!(%e, path = %paths.db.display(), "abrir banco");
-            return fatal(&ui, format!("Não foi possível abrir o banco de dados:\n{}\n\n{e}", paths.db.display()));
-        }
-    };
 
     let weak = ui.as_weak();
     let writer = Writer::spawn(SqliteSink(conn), move |event| {
@@ -54,6 +60,15 @@ fn main() -> Result<(), slint::PlatformError> {
     let retry = writer.handle();
     let controller = Controller::new(Store::new(snapshot, Box::new(SystemClock)), Box::new(move |ops| handle.send(ops)));
     let mut binding = bind::bind(&ui, controller, Box::new(move || retry.retry()));
+    #[cfg(unix)]
+    let _listener = {
+        let weak = ui.as_weak();
+        ray_task::agent::Listener::start(&paths.db, move || {
+            weak.upgrade_in_event_loop(|ui| ui.global::<ray_task::Actions>().invoke_agent_request()).is_ok()
+        })
+        .map_err(|e| tracing::debug!(%e, "usando temporizador para comandos locais"))
+    };
+    binding.start_agent_commands(&paths.db, writer.handle());
     binding.start_update_checks(std::sync::Arc::new(ray_task::update::fetch));
     ui.invoke_focus_root();
     tracing::info!(ms = started.elapsed().as_millis() as u64, "pronto");
@@ -68,7 +83,75 @@ fn main() -> Result<(), slint::PlatformError> {
     Ok(())
 }
 
+fn open_desktop(paths: &Paths) -> Result<(paths::InstanceLock, paths::InstanceLock, db::Connection, ray_core::Snapshot), String> {
+    let _gate = paths::command_gate(&paths.db).map_err(|e| format!("Não foi possível abrir a pasta de tarefas: {e}"))?;
+    let lock = |path: &std::path::Path| {
+        paths::acquire_lock(path).map_err(|e| match e {
+            LockError::AlreadyRunning => "O ray-task já está aberto em outra janela.".into(),
+            LockError::Io(e) => format!("Não foi possível criar o lock em {}:\n{e}", path.display()),
+        })
+    };
+    let owner = lock(&paths.db.with_extension("owner"))?;
+    let legacy = lock(&paths.lock)?;
+    // Nenhum cliente pode publicar enquanto o gate está fechado.
+    let _ = std::fs::remove_file(paths.db.with_extension("request"));
+    let (conn, snapshot) = db::open(&paths.db)
+        .and_then(|conn| db::load(&conn).map(|snapshot| (conn, snapshot)))
+        .map_err(|e| format!("Não foi possível abrir o banco de dados:\n{}\n\n{e}", paths.db.display()))?;
+    Ok((owner, legacy, conn, snapshot))
+}
+
+#[cfg(target_os = "macos")]
+fn set_dock_icon() {
+    #[link(name = "AppKit", kind = "framework")]
+    unsafe extern "C" {
+        fn ray_task_set_dock_icon(png: *const u8, length: usize);
+    }
+    let png = include_bytes!("../assets/icon/ray-task-512.png");
+    // SAFETY: a thread principal já inicializou o AppKit e o PNG é estático.
+    unsafe { ray_task_set_dock_icon(png.as_ptr(), png.len()) }
+}
+
 fn fatal(ui: &AppWindow, message: String) -> Result<(), slint::PlatformError> {
     ui.set_fatal_error(message.into());
     ui.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ray_task::Actions;
+
+    #[test]
+    fn desktop_startup_excludes_another_window_and_flushes_on_exit() {
+        i_slint_backend_testing::init_integration_test_with_mock_time();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths { db: dir.path().join("ray-task.db"), lock: dir.path().join("ray-task.lock"), log_dir: dir.path().join("logs") };
+        let log = logging::init(&paths.log_dir).unwrap();
+        let stale = paths.db.with_extension("request");
+        std::fs::write(&stale, "stale before startup").unwrap();
+        let ui = AppWindow::new().unwrap();
+        let weak = ui.as_weak();
+        let lock = paths.lock.clone();
+        weak.upgrade_in_event_loop(move |ui| {
+            assert!(matches!(paths::acquire_lock(&lock), Err(LockError::AlreadyRunning)));
+            let actions = ui.global::<Actions>();
+            actions.invoke_new_task();
+            actions.invoke_commit_new("Antes de fechar".into());
+            slint::quit_event_loop().unwrap();
+        })
+        .unwrap();
+        let shortcut = Shortcut::from_env().map(|mut s| {
+            s.data_dir = dir.path().join("menu");
+            s
+        });
+        run_window(ui, &paths, Instant::now(), shortcut).unwrap();
+        assert!(!stale.exists());
+        let opened = open_desktop(&paths).unwrap();
+        assert_eq!(opened.3.tasks[0].title, "Antes de fechar");
+        assert!(open_desktop(&paths).is_err());
+        drop(opened);
+        drop(log);
+        assert!(paths.log_dir.join("ray-task.log").exists());
+    }
 }

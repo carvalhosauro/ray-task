@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use chrono::{DateTime, NaiveDate, NaiveTime, SecondsFormat, Utc};
-use rusqlite::{params, Connection, Transaction};
+pub use rusqlite::Connection;
+use rusqlite::{params, OpenFlags, Transaction};
 
 use crate::model::{Due, Project, Snapshot, Tag, TagId, Task, TaskId};
 use crate::ops::WriteOp;
@@ -19,7 +20,8 @@ pub enum DbError {
     TooNew { found: i64, supported: i64 },
 }
 
-const MIGRATIONS: &[&str] = &[include_str!("migrations/001_init.sql"), include_str!("migrations/002_settings.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("migrations/001_init.sql"), include_str!("migrations/002_settings.sql"), include_str!("migrations/003_activity.sql")];
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// Abre (criando pastas e arquivo se preciso), faz backup se houver migration pendente e migra.
@@ -34,6 +36,16 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
         backup(&conn, &path.with_extension("db.bak"))?;
     }
     migrate(&mut conn)?;
+    Ok(conn)
+}
+
+/// Leitura consistente com a janela aberta, sem migrações ou alterações no banco.
+pub fn open_reader(path: &Path) -> Result<Connection, DbError> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.execute_batch("BEGIN")?;
+    if user_version(&conn)? != SCHEMA_VERSION {
+        return Err(DbError::Corrupt("versão do banco incompatível, aguarde a abertura da janela".into()));
+    }
     Ok(conn)
 }
 
@@ -80,67 +92,12 @@ pub fn backup(conn: &Connection, dest: &Path) -> Result<(), DbError> {
 }
 
 pub fn load(conn: &Connection) -> Result<Snapshot, DbError> {
-    let mut snap = Snapshot::default();
-
-    let mut stmt = conn.prepare("SELECT id, name, color, sort_order, created_at FROM projects ORDER BY sort_order, id")?;
-    let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?))
-    })?;
-    for row in rows {
-        let (id, name, color, sort_order, created_at) = row?;
-        snap.projects.push(Project { id, name, color, sort_order, created_at: parse_utc(&created_at)? });
-    }
-
+    let mut snap = load_projects(conn)?;
+    load_tasks(conn, &mut snap, None)?;
     let mut stmt = conn.prepare("SELECT id, project_id, name, color FROM tags ORDER BY id")?;
     let rows = stmt.query_map([], |r| Ok(Tag { id: r.get(0)?, project_id: r.get(1)?, name: r.get(2)?, color: r.get(3)? }))?;
     for row in rows {
         snap.tags.push(row?);
-    }
-
-    let mut tags_by_task: HashMap<TaskId, Vec<TagId>> = HashMap::new();
-    let mut stmt = conn.prepare("SELECT task_id, tag_id FROM task_tags ORDER BY tag_id")?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
-    for row in rows {
-        let (task_id, tag_id) = row?;
-        tags_by_task.entry(task_id).or_default().push(tag_id);
-    }
-
-    let mut stmt = conn.prepare(
-        "SELECT id, project_id, title, notes, due_date, due_time, completed_at, sort_order, created_at, updated_at
-         FROM tasks ORDER BY sort_order, id",
-    )?;
-    let rows = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, Option<i64>>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, Option<String>>(4)?,
-            r.get::<_, Option<String>>(5)?,
-            r.get::<_, Option<String>>(6)?,
-            r.get::<_, i64>(7)?,
-            r.get::<_, String>(8)?,
-            r.get::<_, String>(9)?,
-        ))
-    })?;
-    for row in rows {
-        let (id, project_id, title, notes, due_date, due_time, completed_at, sort_order, created_at, updated_at) = row?;
-        let due = match due_date {
-            Some(date) => Some(Due { date: parse_date(&date)?, time: due_time.as_deref().map(parse_time).transpose()? }),
-            None => None,
-        };
-        snap.tasks.push(Task {
-            id,
-            project_id,
-            title,
-            notes,
-            due,
-            completed_at: completed_at.as_deref().map(parse_utc).transpose()?,
-            sort_order,
-            created_at: parse_utc(&created_at)?,
-            updated_at: parse_utc(&updated_at)?,
-            tags: tags_by_task.remove(&id).unwrap_or_default(),
-        });
     }
 
     let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
@@ -152,6 +109,93 @@ pub fn load(conn: &Connection) -> Result<Snapshot, DbError> {
         }
     }
     Ok(snap)
+}
+
+/// Para comandos pontuais, carrega apenas os projetos e a tarefa solicitada.
+/// A criação precisa dos contadores, inclusive quando a última tarefa foi apagada.
+pub fn load_for_command(conn: &Connection, id: Option<TaskId>) -> Result<Snapshot, DbError> {
+    let mut snap = load_projects(conn)?;
+    if id.is_some() {
+        load_tasks(conn, &mut snap, id)?;
+    } else {
+        snap.last_task_sort = conn.query_row("SELECT COALESCE(MAX(sort_order),0) FROM tasks", [], |r| r.get(0))?;
+    }
+    Ok(snap)
+}
+
+fn load_projects(conn: &Connection) -> Result<Snapshot, DbError> {
+    let mut snap = Snapshot {
+        last_task_id: conn.query_row("SELECT COALESCE(MAX(task_id),0) FROM activity", [], |r| r.get(0))?,
+        ..Snapshot::default()
+    };
+
+    let mut stmt = conn.prepare("SELECT id, name, color, sort_order, created_at FROM projects ORDER BY sort_order, id")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?))
+    })?;
+    for row in rows {
+        let (id, name, color, sort_order, created_at) = row?;
+        snap.projects.push(Project { id, name, color, sort_order, created_at: parse_utc(&created_at)? });
+    }
+
+    Ok(snap)
+}
+
+fn load_tasks(conn: &Connection, snap: &mut Snapshot, id: Option<TaskId>) -> Result<(), DbError> {
+    let mut tags_by_task: HashMap<TaskId, Vec<TagId>> = HashMap::new();
+    // Duas consultas estáticas para manter o uso do índice por ID.
+    let (tag_sql, task_where) = match id {
+        Some(_) => ("SELECT task_id, tag_id FROM task_tags WHERE task_id=?1 ORDER BY tag_id", "WHERE id=?1"),
+        None => ("SELECT task_id, tag_id FROM task_tags ORDER BY tag_id", ""),
+    };
+    let mut stmt = conn.prepare(tag_sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(id), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+    for row in rows {
+        let (task_id, tag_id) = row?;
+        tags_by_task.entry(task_id).or_default().push(tag_id);
+    }
+
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, project_id, title, notes, due_date, due_time, completed_at, sort_order, created_at, updated_at, claimed_by
+         FROM tasks {task_where} ORDER BY sort_order, id",
+    ))?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(id), |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, Option<i64>>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, Option<String>>(4)?,
+            r.get::<_, Option<String>>(5)?,
+            r.get::<_, Option<String>>(6)?,
+            r.get::<_, i64>(7)?,
+            r.get::<_, String>(8)?,
+            r.get::<_, String>(9)?,
+            r.get::<_, Option<String>>(10)?,
+        ))
+    })?;
+    for row in rows {
+        let (id, project_id, title, notes, due_date, due_time, completed_at, sort_order, created_at, updated_at, claimed_by) = row?;
+        let due = match due_date {
+            Some(date) => Some(Due { date: parse_date(&date)?, time: due_time.as_deref().map(parse_time).transpose()? }),
+            None => None,
+        };
+        snap.tasks.push(Task {
+            id,
+            project_id,
+            title,
+            notes,
+            due,
+            completed_at: completed_at.as_deref().map(parse_utc).transpose()?,
+            claimed_by,
+            sort_order,
+            created_at: parse_utc(&created_at)?,
+            updated_at: parse_utc(&updated_at)?,
+            tags: tags_by_task.remove(&id).unwrap_or_default(),
+        });
+    }
+
+    Ok(())
 }
 
 /// Aplica uma operação na sua própria transação.
@@ -196,12 +240,12 @@ fn apply_in(tx: &Transaction, op: &WriteOp) -> Result<(), DbError> {
         }
         WriteOp::UpsertTask(t) => {
             tx.execute(
-                "INSERT INTO tasks (id, project_id, title, notes, due_date, due_time, completed_at, sort_order, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                "INSERT INTO tasks (id, project_id, title, notes, due_date, due_time, completed_at, sort_order, created_at, updated_at, claimed_by)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT(id) DO UPDATE SET
                    project_id = excluded.project_id, title = excluded.title, notes = excluded.notes,
                    due_date = excluded.due_date, due_time = excluded.due_time, completed_at = excluded.completed_at,
-                   sort_order = excluded.sort_order, updated_at = excluded.updated_at",
+                   sort_order = excluded.sort_order, updated_at = excluded.updated_at, claimed_by = excluded.claimed_by",
                 params![
                     t.id,
                     t.project_id,
@@ -213,6 +257,7 @@ fn apply_in(tx: &Transaction, op: &WriteOp) -> Result<(), DbError> {
                     t.sort_order,
                     fmt_utc(&t.created_at),
                     fmt_utc(&t.updated_at),
+                    t.claimed_by,
                 ],
             )?;
             tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [t.id])?;
@@ -233,7 +278,7 @@ fn apply_in(tx: &Transaction, op: &WriteOp) -> Result<(), DbError> {
     Ok(())
 }
 
-fn fmt_utc(d: &DateTime<Utc>) -> String {
+pub fn fmt_utc(d: &DateTime<Utc>) -> String {
     d.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
@@ -247,4 +292,70 @@ fn parse_date(s: &str) -> Result<NaiveDate, DbError> {
 
 fn parse_time(s: &str) -> Result<NaiveTime, DbError> {
     NaiveTime::parse_from_str(s, "%H:%M").map_err(|e| DbError::Corrupt(format!("hora '{s}': {e}")))
+}
+
+/// Grava a alteração e atribui os eventos gerados pelos gatilhos na mesma transação.
+pub fn apply_as(conn: &mut Connection, ops: &[WriteOp], agent: &str) -> Result<(), DbError> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let last: i64 = tx.query_row("SELECT COALESCE(MAX(id),0) FROM activity", [], |r| r.get(0))?;
+    for op in ops {
+        apply_in(&tx, op)?;
+    }
+    tx.execute("UPDATE activity SET agent=?1 WHERE id>?2", params![agent, last])?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub struct Event {
+    pub id: i64,
+    pub task_id: TaskId,
+    pub title: String,
+    pub kind: String,
+    pub agent: String,
+    pub at: String,
+    pub message: Option<String>,
+    pub commit: Option<String>,
+    pub files_json: String,
+}
+
+pub fn log_progress(
+    conn: &Connection,
+    id: TaskId,
+    agent: &str,
+    message: &str,
+    commit: Option<&str>,
+    files_json: &str,
+) -> Result<(), DbError> {
+    let inserted = conn.execute(
+        "INSERT INTO activity(task_id,title,kind,agent,message,commit_ref,files)
+         SELECT id,title,'progress',?2,?3,?4,?5 FROM tasks WHERE id=?1 AND (claimed_by IS NULL OR claimed_by=?2)",
+        params![id, agent, message, commit, files_json],
+    )?;
+    if inserted == 0 {
+        return Err(DbError::Sqlite(rusqlite::Error::QueryReturnedNoRows));
+    }
+    Ok(())
+}
+
+pub fn history(conn: &Connection, id: Option<TaskId>, today: bool, limit: i64) -> Result<Vec<Event>, DbError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id,task_id,title,kind,agent,at,message,commit_ref,files FROM activity
+         WHERE {filter} (NOT ?2 OR date(at,'localtime')=date('now','localtime'))
+         ORDER BY id DESC LIMIT ?3",
+        filter = if id.is_some() { "task_id=?1 AND" } else { "" }
+    ))?;
+    let rows = stmt.query_map(params![id, today, limit], |row| {
+        Ok(Event {
+            id: row.get(0)?,
+            task_id: row.get(1)?,
+            title: row.get(2)?,
+            kind: row.get(3)?,
+            agent: row.get(4)?,
+            at: row.get(5)?,
+            message: row.get(6)?,
+            commit: row.get(7)?,
+            files_json: row.get(8)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }

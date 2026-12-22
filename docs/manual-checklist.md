@@ -3,6 +3,8 @@
 Compare lado a lado com `docs/superpowers/mockups/2026-10-05-ui-preview.html`.
 
 ## Visual
+- [ ] Ícone coral sobre grafite no menu, barra de tarefas e Alt+Tab após instalar e atualizar o app
+- [ ] No macOS, conferir o ícone no Dock e no Cmd+Tab com o app aberto
 - [ ] Cores claro/escuro iguais à tabela de tokens da spec (§6)
 - [ ] Inter em todos os textos; título da visão 26 px bold
 - [ ] Linha aberta: cartão branco com sombra suave, raio 10 px

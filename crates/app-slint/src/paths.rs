@@ -12,11 +12,25 @@ impl Paths {
     /// Caminhos XDG: dados em ~/.local/share/ray-task, log em ~/.local/state/ray-task,
     /// lock em $XDG_RUNTIME_DIR (ou na pasta de dados).
     pub fn from_env() -> Self {
+        if let Some(dir) = std::env::var_os("RAY_TASK_DATA_DIR").filter(|p| !p.is_empty()) {
+            let data = PathBuf::from(dir);
+            return Self { db: data.join("ray-task.db"), lock: data.join("ray-task.lock"), log_dir: data };
+        }
         let data = dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("ray-task");
         let log_dir = dirs::state_dir().map(|d| d.join("ray-task")).unwrap_or_else(|| data.clone());
         let lock = dirs::runtime_dir().map(|d| d.join("ray-task.lock")).unwrap_or_else(|| data.join("ray-task.lock"));
         Self { db: data.join("ray-task.db"), log_dir, lock }
     }
+}
+
+/// Serializa a abertura da janela com comandos que usam o banco sem a janela.
+pub fn command_gate(db: &Path) -> io::Result<File> {
+    if let Some(dir) = db.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let gate = OpenOptions::new().create(true).truncate(false).write(true).open(db.with_extension("commands.lock"))?;
+    gate.lock()?;
+    Ok(gate)
 }
 
 #[derive(Debug)]

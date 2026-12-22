@@ -41,6 +41,7 @@ pub struct Task {
     pub notes: String,
     pub due: Option<Due>,
     pub completed_at: Option<DateTime<Utc>>,
+    pub claimed_by: Option<String>,
     pub sort_order: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -55,6 +56,9 @@ impl Task {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
+    /// Inclui IDs de tarefas removidas, que continuam no histórico.
+    pub last_task_id: TaskId,
+    pub last_task_sort: i64,
     pub projects: Vec<Project>,
     pub tags: Vec<Tag>,
     pub tasks: Vec<Task>,
