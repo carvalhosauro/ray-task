@@ -5,7 +5,7 @@
 <h1 align="center">5,000 tasks. 40 MB. Zero accounts.</h1>
 
 <p align="center">
-  <b>ray-task</b> is a keyboard-first TODO app for your desktop.<br>
+  <b>ray-task</b> is a keyboard-first task manager for people and AI agents.<br>
   Local SQLite, no account, no subscription. Written in Rust.
 </p>
 
@@ -81,6 +81,20 @@ Right-click a project to rename, recolor or delete it. Click an open tag to remo
 
 > The interface is currently in Brazilian Portuguese. Translations are welcome, see [CONTRIBUTING](CONTRIBUTING.md).
 
+## CLI and MCP
+
+Share a task list with local agents through the command line or MCP. The desktop shows who is working on each claimed task. Agents can read the history when they resume work.
+
+```sh
+ray-task list --status open --json
+ray-task start 42 --agent codex
+ray-task log 42 "Login tests passed" --agent codex --file tests/login.rs
+ray-task complete 42 --agent codex
+ray-task history --today --json
+```
+
+Replace `42` with a task ID from the list. See [the agent guide](docs/agents.md) for build instructions, a sandbox example, and MCP client setup.
+
 ## Install
 
 **Linux and macOS**
@@ -134,13 +148,13 @@ Binaries are not code-signed yet.
 | macOS | `~/Library/Application Support/ray-task/ray-task.db` | same folder |
 | Windows | `%APPDATA%\ray-task\ray-task.db` | same folder |
 
-Before a schema migration, ray-task copies the database to `ray-task.db.bak`. Back up that one file and you have backed up everything.
+Before a schema migration, ray-task copies the database to `ray-task.db.bak`. To back up your current data, close the app and copy `ray-task.db`.
 
 ## Privacy
 
-ray-task never sends your tasks anywhere. Once a day it asks GitHub's public API for the latest
-release version (`api.github.com/repos/carvalhosauro/ray-task/releases/latest`); nothing else is
-sent. Turn it off in **Configurações › Atualizações › Verificar automaticamente**.
+Tasks and history stay in your local database. The desktop checks GitHub for new releases once a day. Disable this in **Configurações › Atualizações › Verificar automaticamente**.
+
+CLI and MCP clients can read task data, including notes and activity. A connected AI client may share results with its provider. History retains task titles after deletion. See [local data and privacy](docs/agents.md#local-data-and-privacy).
 
 ## Build from source
 

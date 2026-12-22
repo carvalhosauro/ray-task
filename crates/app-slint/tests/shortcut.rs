@@ -52,10 +52,54 @@ mod linux {
         let entry = fs::read_to_string(data.join("applications/ray-task.desktop")).unwrap();
         assert!(entry.lines().any(|l| l == format!("Exec=\"{}\"", exe.display())), "Exec absoluto e entre aspas:\n{entry}");
         assert!(entry.contains("Icon=ray-task"));
+        assert!(entry.contains("StartupWMClass=ray-task"));
         for n in [16, 32, 48, 64, 128, 256, 512] {
             let icon = data.join(format!("icons/hicolor/{n}x{n}/apps/ray-task.png"));
-            assert!(fs::metadata(&icon).unwrap().len() > 0, "{} vazio", icon.display());
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/icon/ray-task-{n}.png"));
+            assert_eq!(fs::read(icon).unwrap(), fs::read(source).unwrap());
         }
+    }
+
+    #[test]
+    fn refreshes_stale_and_missing_icons_only() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let s = shortcut(fake_exe(&root.path().join("bin")), &data);
+        s.ensure().unwrap();
+
+        let icon = |n| data.join(format!("icons/hicolor/{n}x{n}/apps/ray-task.png"));
+        let entry = data.join("applications/ray-task.desktop");
+        let original = fs::read(&entry).unwrap();
+        let unchanged = std::time::SystemTime::UNIX_EPOCH;
+        for path in [&entry, &icon(64)] {
+            fs::File::open(path).unwrap().set_modified(unchanged).unwrap();
+        }
+        let expected = fs::read(icon(48)).unwrap();
+        fs::write(icon(48), vec![0; expected.len()]).unwrap();
+        fs::remove_file(icon(256)).unwrap();
+
+        assert_eq!(s.ensure().unwrap(), Outcome::AlreadyPresent);
+        assert_eq!(fs::read(icon(48)).unwrap(), expected);
+        assert_eq!(fs::read(icon(256)).unwrap(), include_bytes!("../assets/icon/ray-task-256.png"));
+        assert_eq!(fs::metadata(icon(64)).unwrap().modified().unwrap(), unchanged);
+        assert_eq!(fs::metadata(&entry).unwrap().modified().unwrap(), unchanged);
+        assert_eq!(fs::read(entry).unwrap(), original);
+    }
+
+    #[test]
+    fn leaves_linked_icons_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let s = shortcut(fake_exe(&root.path().join("bin")), &data);
+        let icon = data.join("icons/hicolor/48x48/apps/ray-task.png");
+        let custom = root.path().join("custom.png");
+        fs::write(&custom, b"custom").unwrap();
+        fs::create_dir_all(icon.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&custom, &icon).unwrap();
+
+        s.ensure().unwrap();
+        assert!(icon.is_symlink());
+        assert_eq!(fs::read(custom).unwrap(), b"custom");
     }
 
     #[test]
@@ -81,6 +125,7 @@ mod linux {
 
         assert_eq!(shortcut(exe, &data).ensure().unwrap(), Outcome::AlreadyPresent);
         assert_eq!(fs::read_to_string(&entry).unwrap(), "[Desktop Entry]\nExec=custom\n");
+        assert!(!data.join("icons").exists());
     }
 }
 

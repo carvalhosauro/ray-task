@@ -12,7 +12,7 @@ pub const UNDO_LIMIT: usize = 20;
 #[derive(Debug, Clone)]
 pub(crate) enum UndoEntry {
     Deleted(Task),
-    Completed { id: TaskId, previous: Option<DateTime<Utc>> },
+    Completed { id: TaskId, previous: Option<DateTime<Utc>>, owner: Option<String> },
     Moved { id: TaskId, project_id: Option<ProjectId>, tags: Vec<TagId> },
 }
 
@@ -37,8 +37,8 @@ impl Store {
         projects.sort_by_key(|p| (p.sort_order, p.id));
         let next_project = projects.iter().map(|p| p.id).max().unwrap_or(0) + 1;
         let next_tag = snapshot.tags.iter().map(|t| t.id).max().unwrap_or(0) + 1;
-        let next_task = snapshot.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
-        let next_sort = snapshot.tasks.iter().map(|t| t.sort_order).max().unwrap_or(0) + 1;
+        let next_task = snapshot.tasks.iter().map(|t| t.id).max().unwrap_or(0).max(snapshot.last_task_id) + 1;
+        let next_sort = snapshot.tasks.iter().map(|t| t.sort_order).max().unwrap_or(0).max(snapshot.last_task_sort) + 1;
         Self {
             projects,
             tags: snapshot.tags,
@@ -188,6 +188,30 @@ impl Store {
 
     // ---------- tarefas ----------
 
+    /// Não insere uma nova gravação: o comando externo já foi confirmado no SQLite.
+    pub fn accept_committed_task(&mut self, task: Task) {
+        self.next_task = self.next_task.max(task.id + 1);
+        self.next_sort = self.next_sort.max(task.sort_order + 1);
+        self.undo.retain(|op| !matches!(op, UndoEntry::Completed { id, .. } if *id == task.id));
+        self.tasks.insert(task.id, task);
+    }
+
+    pub fn set_claim(&mut self, id: TaskId, agent: &str, start: bool) -> Result<(), DomainError> {
+        let task = self.task_mut(id)?;
+        if task.is_done() {
+            return Err(DomainError::AlreadyDone(id));
+        }
+        if let Some(owner) = &task.claimed_by {
+            if owner != agent {
+                return Err(DomainError::Claimed(id, owner.clone()));
+            }
+        }
+        if task.claimed_by.is_some() != start {
+            task.claimed_by = start.then(|| agent.to_owned());
+            self.save_task(id);
+        }
+        Ok(())
+    }
     pub fn create_task(&mut self, context: View, title: &str) -> Result<TaskId, DomainError> {
         let title = normalize_name(title).ok_or(DomainError::EmptyTitle)?;
         let today = self.today();
@@ -214,6 +238,7 @@ impl Store {
             notes: String::new(),
             due,
             completed_at: None,
+            claimed_by: None,
             sort_order,
             created_at: now,
             updated_at: now,
@@ -253,7 +278,8 @@ impl Store {
         let previous = task.completed_at;
         task.completed_at = if previous.is_some() { None } else { Some(now) };
         let done = task.completed_at.is_some();
-        self.remember(UndoEntry::Completed { id, previous });
+        let owner = task.claimed_by.take();
+        self.remember(UndoEntry::Completed { id, previous, owner });
         self.save_task(id);
         Ok(done)
     }
@@ -379,9 +405,10 @@ impl Store {
                     self.save_task(id);
                     return true;
                 }
-                UndoEntry::Completed { id, previous } => {
+                UndoEntry::Completed { id, previous, owner } => {
                     let Some(task) = self.tasks.get_mut(&id) else { continue };
                     task.completed_at = previous;
+                    task.claimed_by = owner;
                     self.save_task(id);
                     return true;
                 }

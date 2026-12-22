@@ -1,5 +1,6 @@
 slint::include_modules!();
 
+pub mod agent;
 pub mod backend;
 pub mod bind;
 pub mod controller;

@@ -94,3 +94,21 @@ fn sqlite_sink_writes_to_database() {
     let reopened = ray_core::db::open(&path).unwrap();
     assert_eq!(ray_core::db::load(&reopened).unwrap().tasks[0].title, "gravar");
 }
+
+#[test]
+fn command_cannot_overtake_failed_desktop_changes() {
+    let conn = ray_core::db::open_in_memory().unwrap();
+    let writer = Writer::spawn(ray_core::writer::SqliteSink(conn), |_| {});
+    let handle = writer.handle();
+    let mut store = ray_core::Store::new(ray_core::Snapshot::default(), Box::new(ray_core::SystemClock));
+    let id = store.create_task(ray_core::View::Inbox, "Local").unwrap();
+    handle.send(store.take_ops());
+    let task = handle.command(|conn| Ok(ray_core::db::load(conn).unwrap().tasks.remove(0))).unwrap();
+    assert_eq!(task.title, "Local");
+    let mut bad = task;
+    bad.project_id = Some(999);
+    handle.send(vec![WriteOp::UpsertTask(bad)]);
+    assert!(handle.command(move |_| Ok(id)).is_err());
+    assert_eq!(writer.shutdown(Duration::from_secs(2)), Some(1));
+    assert!(handle.command(|_| Ok(())).is_err());
+}
