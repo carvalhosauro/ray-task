@@ -228,6 +228,7 @@ fn kde_shortcuts_use_a_dedicated_entry_and_respect_conflicts() {
         fs::write(
             &helper,
             r#"#!/bin/sh
+[ -f "$HOME/offline" ] && exit 1
 case "$*" in
   *isGlobalShortcutAvailable*) if [ -f "$HOME/conflict" ]; then echo '(false,)'; else echo '(true,)'; fi;;
   *setShortcut*) if [ -f "$HOME/error" ]; then echo '([],)'; else echo "(${12},)"; fi;;
@@ -272,6 +273,16 @@ esac
         assert!(!pref.get_hotkey_busy());
     };
     assert!(pref.get_hotkey_supported());
+    pref.invoke_configure_hotkey(0);
+    assert!(!pref.get_hotkey_busy());
+    for flag in ["offline", "error"] {
+        fs::write(dir.join(flag), "").unwrap();
+        configure(1);
+        assert_eq!(pref.get_hotkey(), 0);
+        assert!(!file.exists(), "falha inicial não deve deixar um atalho parcial");
+        assert!(!pref.get_hotkey_status().is_empty());
+        fs::remove_file(dir.join(flag)).unwrap();
+    }
     configure(1);
     assert_eq!(pref.get_hotkey(), 1, "{}", pref.get_hotkey_status());
     let first = fs::read_to_string(&file).unwrap();
@@ -290,4 +301,9 @@ esac
     fs::write(&file, "externo").unwrap();
     configure(1);
     assert_eq!(fs::read_to_string(file).unwrap(), "externo");
+    let other = AppWindow::new().unwrap();
+    let store = Store::new(Snapshot::default(), Box::new(FixedClock::at("2026-10-05 13:35")));
+    let _other_binding = bind::bind(&other, Controller::new(store, Box::new(|_| {})), Box::new(|| {}));
+    assert!(!other.global::<ray_task::Prefs>().get_hotkey_supported());
+    assert!(other.global::<ray_task::Prefs>().get_hotkey_status().contains("personalizado"));
 }
