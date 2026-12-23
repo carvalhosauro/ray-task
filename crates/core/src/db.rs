@@ -98,11 +98,7 @@ pub fn backup(conn: &Connection, dest: &Path) -> Result<(), DbError> {
 pub fn load(conn: &Connection) -> Result<Snapshot, DbError> {
     let mut snap = load_projects(conn)?;
     load_tasks(conn, &mut snap, None)?;
-    let mut stmt = conn.prepare("SELECT id, project_id, name, color FROM tags ORDER BY id")?;
-    let rows = stmt.query_map([], |r| Ok(Tag { id: r.get(0)?, project_id: r.get(1)?, name: r.get(2)?, color: r.get(3)? }))?;
-    for row in rows {
-        snap.tags.push(row?);
-    }
+    snap.tags = load_tags(conn)?;
 
     let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -113,6 +109,17 @@ pub fn load(conn: &Connection) -> Result<Snapshot, DbError> {
         }
     }
     Ok(snap)
+}
+
+pub fn load_tags(conn: &Connection) -> Result<Vec<Tag>, DbError> {
+    let mut tags = Vec::new();
+    let mut stmt = conn.prepare("SELECT id, project_id, name, color FROM tags ORDER BY id")?;
+    let rows = stmt.query_map([], |r| Ok(Tag { id: r.get(0)?, project_id: r.get(1)?, name: r.get(2)?, color: r.get(3)? }))?;
+    for row in rows {
+        tags.push(row?);
+    }
+
+    Ok(tags)
 }
 
 /// Para comandos pontuais, carrega apenas os projetos e a tarefa solicitada.
@@ -164,6 +171,9 @@ fn load_tasks(conn: &Connection, snap: &mut Snapshot, id: Option<TaskId>) -> Res
          CASE WHEN claimed_by IS NOT NULL THEN (
              SELECT CASE WHEN kind='progress' AND agent=tasks.claimed_by THEN message END
              FROM activity WHERE task_id=tasks.id AND kind IN ('started', 'progress') ORDER BY id DESC LIMIT 1
+         ) END,
+         CASE WHEN completed_at IS NOT NULL THEN (
+             SELECT agent FROM activity WHERE task_id=tasks.id AND kind='completed' ORDER BY id DESC LIMIT 1
          ) END
          FROM tasks {task_where} ORDER BY sort_order, id",
     ))?;
@@ -182,6 +192,7 @@ fn load_tasks(conn: &Connection, snap: &mut Snapshot, id: Option<TaskId>) -> Res
             r.get::<_, Option<String>>(10)?,
             r.get::<_, Option<String>>(11)?,
             r.get::<_, Option<String>>(12)?,
+            r.get::<_, Option<String>>(13)?,
         ))
     })?;
     for row in rows {
@@ -199,6 +210,7 @@ fn load_tasks(conn: &Connection, snap: &mut Snapshot, id: Option<TaskId>) -> Res
             claimed_by,
             blocked_reason,
             latest_progress,
+            completed_by,
         ) = row?;
         let due = match due_date {
             Some(date) => Some(Due { date: parse_date(&date)?, time: due_time.as_deref().map(parse_time).transpose()? }),
@@ -214,6 +226,7 @@ fn load_tasks(conn: &Connection, snap: &mut Snapshot, id: Option<TaskId>) -> Res
             claimed_by,
             blocked_reason,
             latest_progress,
+            completed_by,
             sort_order,
             created_at: parse_utc(&created_at)?,
             updated_at: parse_utc(&updated_at)?,
@@ -326,7 +339,23 @@ pub fn apply_as(conn: &mut Connection, ops: &[WriteOp], agent: &str) -> Result<(
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let last: i64 = tx.query_row("SELECT COALESCE(MAX(id),0) FROM activity", [], |r| r.get(0))?;
     for op in ops {
+        // O gatilho task_updated não vê task_tags. Confira a diferença antes de substituir as associações.
+        let changed_tags = match op {
+            WriteOp::UpsertTask(task) if task.project_id.is_some() => {
+                let mut stmt = tx.prepare("SELECT tag_id FROM task_tags WHERE task_id=?1 ORDER BY tag_id")?;
+                let ids = stmt.query_map([task.id], |row| row.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?;
+                (ids != task.tags).then_some(task)
+            }
+            _ => None,
+        };
         apply_in(&tx, op)?;
+        if let Some(task) = changed_tags {
+            tx.execute(
+                "INSERT INTO activity(task_id,title,kind)
+                 SELECT ?1,?2,'updated' WHERE NOT EXISTS (SELECT 1 FROM activity WHERE task_id=?1 AND id>?3)",
+                params![task.id, task.title, last],
+            )?;
+        }
     }
     tx.execute("UPDATE activity SET agent=?1 WHERE id>?2", params![agent, last])?;
     tx.commit()?;
@@ -362,7 +391,7 @@ pub fn log_progress(
     commit: Option<&str>,
     files_json: &str,
 ) -> Result<(), DbError> {
-    log_progress_with_refs(conn, id, agent, message, GitRefs { commit, ..GitRefs::default() }, files_json)
+    log_progress_with_refs(conn, id, agent, message, GitRefs { commit, ..GitRefs::default() }, files_json).map(|_| ())
 }
 
 pub fn log_progress_with_refs(
@@ -372,16 +401,31 @@ pub fn log_progress_with_refs(
     message: &str,
     refs: GitRefs<'_>,
     files_json: &str,
-) -> Result<(), DbError> {
-    let inserted = conn.execute(
+) -> Result<Event, DbError> {
+    conn.query_row(
         "INSERT INTO activity(task_id,title,kind,agent,message,commit_ref,files,branch,pr)
-         SELECT id,title,'progress',?2,?3,?4,?5,?6,?7 FROM tasks WHERE id=?1 AND (claimed_by IS NULL OR claimed_by=?2)",
+         SELECT id,title,'progress',?2,?3,?4,?5,?6,?7 FROM tasks WHERE id=?1 AND (claimed_by IS NULL OR claimed_by=?2)
+         RETURNING id,task_id,title,kind,agent,at,message,commit_ref,files,branch,pr",
         params![id, agent, message, refs.commit, files_json, refs.branch, refs.pr],
-    )?;
-    if inserted == 0 {
-        return Err(DbError::Sqlite(rusqlite::Error::QueryReturnedNoRows));
-    }
-    Ok(())
+        read_event,
+    )
+    .map_err(DbError::from)
+}
+
+fn read_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
+    Ok(Event {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        title: row.get(2)?,
+        kind: row.get(3)?,
+        agent: row.get(4)?,
+        at: row.get(5)?,
+        message: row.get(6)?,
+        commit: row.get(7)?,
+        files_json: row.get(8)?,
+        branch: row.get(9)?,
+        pr: row.get(10)?,
+    })
 }
 
 pub fn history(conn: &Connection, id: Option<TaskId>, today: bool, limit: i64) -> Result<Vec<Event>, DbError> {
@@ -391,20 +435,6 @@ pub fn history(conn: &Connection, id: Option<TaskId>, today: bool, limit: i64) -
          ORDER BY id DESC LIMIT ?3",
         filter = if id.is_some() { "task_id=?1 AND" } else { "" }
     ))?;
-    let rows = stmt.query_map(params![id, today, limit], |row| {
-        Ok(Event {
-            id: row.get(0)?,
-            task_id: row.get(1)?,
-            title: row.get(2)?,
-            kind: row.get(3)?,
-            agent: row.get(4)?,
-            at: row.get(5)?,
-            message: row.get(6)?,
-            commit: row.get(7)?,
-            files_json: row.get(8)?,
-            branch: row.get(9)?,
-            pr: row.get(10)?,
-        })
-    })?;
+    let rows = stmt.query_map(params![id, today, limit], read_event)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }

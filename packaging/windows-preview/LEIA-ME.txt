@@ -6,7 +6,8 @@ ray-task | Prévia V4 para Windows x64 e WSL2
    sem definição para usar esse perfil. A prévia não cria atalhos no menu Iniciar.
 
 2. Execute Testar-WSL.cmd. O teste usa a distribuição padrão do WSL, Python 3 e Git.
-   Ele cria um banco temporário, verifica os dois agentes via MCP e consulta o Git.
+   Ele usa um banco temporário para testar a criação de projetos, a edição de tarefas,
+   o histórico, o Git e a autoria da conclusão via MCP.
    Ele não registra os clientes e não adiciona tarefas à janela aberta.
    Se os agentes estiverem em outra distribuição, abra seu terminal nela e rode
 

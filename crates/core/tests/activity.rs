@@ -19,6 +19,8 @@ fn migration_preserves_existing_rows_and_only_imports_known_events() {
     let conn = db::open(&file).unwrap();
     let snap = db::load(&conn).unwrap();
     assert!(snap.tasks[0].is_done());
+    assert_eq!(snap.tasks[0].completed_by.as_deref(), Some("import"));
+    assert_eq!(snap.tasks[1].completed_by, None);
     assert_eq!(snap.tasks[1].claimed_by, None);
     let events = db::history(&conn, None, false, 10).unwrap();
     assert_eq!(events.len(), 3);
@@ -135,4 +137,26 @@ fn migration_from_v3_retains_progress_and_hides_old_messages_after_reclaim() {
     db::apply_as(&mut conn, &store.take_ops(), "a").unwrap();
     assert!(db::load(&conn).unwrap().tasks[0].latest_progress.is_none());
     assert_eq!(db::history(&conn, Some(1), false, 10).unwrap()[2].message.as_deref(), Some("Etapa 1"));
+}
+
+#[test]
+fn tags_only_changes_are_recorded_per_task_without_duplicate_events() {
+    let mut conn = db::open_in_memory().unwrap();
+    let mut store = Store::new(db::load(&conn).unwrap(), Box::new(SystemClock));
+    let project = store.create_project("Loja").unwrap();
+    let tag = store.ensure_tag(project, "API").unwrap();
+    let a = store.create_task(View::Project(project), "A").unwrap();
+    let b = store.create_task(View::Project(project), "B").unwrap();
+    db::apply_as(&mut conn, &store.take_ops(), "codex").unwrap();
+    store.add_tag(a, tag).unwrap();
+    store.add_tag(b, tag).unwrap();
+    let ops = store.take_ops();
+    db::apply_as(&mut conn, &ops, "codex").unwrap();
+    db::apply_as(&mut conn, &ops, "other").unwrap();
+    for id in [a, b] {
+        let events = db::history(&conn, Some(id), false, 10).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, "updated");
+        assert_eq!(events[0].agent, "codex");
+    }
 }

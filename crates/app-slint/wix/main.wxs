@@ -120,6 +120,10 @@
                                 Action='set'
                                 System='yes'/>
                         </Component>
+                        <Component Id='WslSetup' Guid='*'>
+                            <File Id='WslSetupFile' Name='test-wsl.py' DiskId='1'
+                                Source='..\..\scripts\test-wsl.py' KeyPath='yes'/>
+                        </Component>
                         <Component Id='binary0' Guid='*'>
                             <File
                                 Id='exe0'
@@ -169,6 +173,7 @@
             <!--<ComponentRef Id='License'/>-->
 
             <ComponentRef Id='binary0'/>
+            <ComponentRef Id='WslSetup'/>
             <ComponentRef Id='StartMenuShortcut'/>
 
             <Feature

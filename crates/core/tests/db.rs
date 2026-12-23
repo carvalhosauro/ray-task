@@ -22,6 +22,7 @@ fn task(id: i64, project_id: Option<i64>) -> Task {
         notes: String::new(),
         due: None,
         completed_at: None,
+        completed_by: None,
         claimed_by: None,
         blocked_reason: None,
         latest_progress: None,

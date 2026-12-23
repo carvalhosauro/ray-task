@@ -41,6 +41,8 @@ pub struct Task {
     pub notes: String,
     pub due: Option<Due>,
     pub completed_at: Option<DateTime<Utc>>,
+    /// Autor da conclusão mais recente enquanto a tarefa está concluída.
+    pub completed_by: Option<String>,
     pub claimed_by: Option<String>,
     pub blocked_reason: Option<String>,
     /// Projeção do histórico durante a reserva atual, não é gravada com a tarefa.

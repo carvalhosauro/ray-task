@@ -37,6 +37,15 @@ fn property(key: &str) -> Value {
         "id" => json!({"type":"integer","minimum":1}),
         "today" => json!({"type":"boolean"}),
         "limit" => json!({"type":"integer","minimum":1,"maximum":1000}),
+        "notes" => json!({"type":"string","description":"Full notes. An empty string clears them."}),
+        "due_date" => json!({"type":["string","null"],"description":"Local date YYYY-MM-DD. Null clears the date and time."}),
+        "due_time" => json!({"type":["string","null"],"description":"Local time HH:MM. Requires a date. Null clears the time."}),
+        "tags" => {
+            json!({"type":"array","items":{"type":"string","minLength":1},"description":"Replace project tags by name. Missing tags are created. [] clears tags."})
+        }
+        "tag_ids" => {
+            json!({"type":"array","items":{"type":"integer","minimum":1},"description":"Replace tags with existing IDs from this project. Alternative to tags."})
+        }
         "files" => json!({"type":"array","items":{"type":"string","minLength":1}}),
         "repo" => {
             json!({"type":"string","minLength":1,"description":"Absolute path to a local Git working directory. Capture its branch, HEAD and a unique local refs/pull/<number>/head match."})

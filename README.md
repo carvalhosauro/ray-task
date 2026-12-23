@@ -95,7 +95,7 @@ On other desktops, bind the executable's absolute path with `--palette` in your 
 
 ## CLI and MCP
 
-Share a task list with local agents through the command line or MCP. The desktop shows who is working on each claimed task, their latest progress and any blocker. Open the clock in the list header for recent activity or press `Ctrl+H` for the selected task. Agents can read `context` when they resume work.
+Share a task list with local agents through the command line or MCP. The desktop shows who is working on each claimed task, their latest progress and any blocker. Open the clock in the list header for recent activity or press `Ctrl+H` for the selected task. Agents can create projects, update task details and read `context` when they resume work. Completed tasks include `completed_by` so another agent can see who finished them.
 
 ```sh
 ray-task list --status open --json

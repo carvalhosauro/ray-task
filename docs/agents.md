@@ -30,20 +30,41 @@ Append `--json` to a task command to get a JSON object on stdout. Failures retur
 | Command | MCP tool | Result |
 |---|---|---|
 | `projects` | `ray_task_projects` | `projects` array of project IDs and names |
+| `create-project NAME` | `ray_task_create_project` | Project ID and name. Reuses an existing unique match, ignoring case. |
 | `list [--project NAME_OR_ID] [--status STATUS]` | `ray_task_list` | `tasks` array, including completed tasks by default |
-| `get ID` | `ray_task_get` | Task with notes, dates, project, owner and tag IDs |
+| `get ID` | `ray_task_get` | Task with notes, dates, project, owner, completion author, tag names and IDs |
 | `context ID [--limit N]` | `ray_task_context` | Current `task` and newest `events` for it, 20 by default, up to 1,000 |
 | `add TITLE [--project NAME_OR_ID]` | `ray_task_add` | New task in the inbox or an existing project |
+| `update ID [options]` | `ray_task_update` | Task after applying all supplied changes in one transaction |
 | `start ID` | `ray_task_start` | Task claimed by the caller |
 | `block ID REASON` | `ray_task_block` | Keeps your claim and records why the task is blocked |
 | `unblock ID` | `ray_task_unblock` | Clears the reason and returns your task to `in_progress` |
 | `release ID` | `ray_task_release` | Task available to another agent |
 | `complete ID` | `ray_task_complete` | Completed task with the claim cleared |
 | `reopen ID` | `ray_task_reopen` | Open task |
-| `log ID MESSAGE [--git or --repo DIR] [--file PATH]... [--branch NAME] [--pr REF] [--commit REF]` | `ray_task_log` | Progress entry, separate from the task's notes |
+| `log ID MESSAGE [--git or --repo DIR] [--file PATH]... [--branch NAME] [--pr REF] [--commit REF]` | `ray_task_log` | Saved progress event including `id` and `at`, as returned by history |
 | `history [ID] [--today] [--limit N]` | `ray_task_history` | `events` array, newest first, 100 by default, up to 1,000 |
 
 The status filter accepts `open`, `in_progress`, `blocked`, `done` or `all`. Open tasks are available to claim. Project names are case insensitive. Use the numeric ID if a name is ambiguous. History uses UTC timestamps and `--today` uses the computer's local day.
+
+### Edit task details
+
+Use `ray_task_create_project` with `{"name":"Store"}` and pass its ID as a string in the `project` argument to `ray_task_add`. Both `add` and `update` accept notes, due dates, times and tags. This example updates an existing task with `ray_task_update`.
+
+```json
+{"id":42,"title":"Verify checkout","notes":"Include mobile","due_date":"2027-03-10","due_time":"09:30","tags":["QA","web"]}
+```
+
+The same change from the command line looks like this.
+
+```bash
+ray-task update 42 --title "Verify checkout" --notes "Include mobile" --due-date 2027-03-10 --due-time 09:30 --tag QA --tag web
+```
+
+- Omitted fields keep their values. If the task has an owner, only that agent can edit it. A rejected change leaves all fields and history untouched.
+- Use local dates and 24-hour times. A time requires a date. Set `due_time` to `null` to clear the time or `due_date` to `null` to clear both. Use an empty string for these options on the CLI. Empty notes clear the text.
+- Tags belong to projects. Pass either `tags` with names to reuse or create, or `tag_ids` with existing IDs from the same project. Both replace the full set. Use an empty array or `--clear-tags` to remove all tags from the task.
+- An unclaimed task can be completed directly. Completion clears `claimed_by` and records `completed_by`. Repeating `complete` preserves the original author. Reopening clears the field and keeps the completion in history. Older tasks imported without an author show `import`.
 
 ## Desktop activity
 
@@ -136,7 +157,13 @@ exe="$(command -v ray-task.exe || printf '%s' '/mnt/c/Program Files/ray-task/bin
 
 If the check prints nothing, update the Windows build or correct the path first. If Windows programs cannot run at all, check [WSL interoperability](https://learn.microsoft.com/en-us/windows/wsl/filesystems#run-windows-tools-from-linux). Keep the default data directory. Opening the Windows database directly from Linux or forwarding a Linux `RAY_TASK_DATA_DIR` through `WSLENV` can lead to locking problems or a separate list.
 
-Register each trusted client **from WSL2**. If `ray-task` is already registered, inspect its configuration first and update the existing command and arguments. These commands are for a new registration.
+With Python 3 and Git in WSL2, the V4 MSI and ZIP include a setup script beside the executable. Run it from the distribution where your clients are installed.
+
+```bash
+python3 "$(dirname "$exe")/test-wsl.py" "$exe" --setup both
+```
+
+Choose `codex` or `claude` for a single client. Omit `--setup both` for a diagnostic with temporary data only. Existing registrations are preserved. For a manual setup, register each trusted client **from WSL2**. If `ray-task` is already registered, inspect its configuration first and update the existing command and arguments. These commands are for a new registration.
 
 ```bash
 codex mcp add ray-task -- "$exe" mcp --wsl "$WSL_DISTRO_NAME" --agent codex
@@ -147,7 +174,7 @@ Start fresh sessions and compare `ray_task_list` with the desktop. To verify liv
 
 For `ray_task_log`, pass a Linux path such as `/home/ana/projects/store` in `repo`. The server uses `wsl.exe` to run Git in the configured distribution. Only this optional lookup requires Git in WSL. An invalid path or failed lookup leaves the history unchanged. Other calls stay in Windows. Register again if the distribution name or executable path changes.
 
-For a disposable end-to-end check from a source checkout in WSL2, run `python3 scripts/test-wsl.py "$exe"`. The script verifies a temporary Windows database before writing, creates a temporary Linux Git repository and checks ownership, history, Git references and completion via MCP and the Windows CLI. It leaves your client registrations unchanged.
+For a disposable end-to-end check from a source checkout in WSL2, run `python3 scripts/test-wsl.py "$exe"`. The script verifies a temporary Windows database before writing, creates a temporary Linux Git repository and checks project creation, editing, ownership, history, Git references and who completed the task via MCP and the Windows CLI. It leaves your client registrations unchanged.
 
 ## Local data and privacy
 

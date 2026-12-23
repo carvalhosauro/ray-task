@@ -99,12 +99,19 @@ impl Binding {
                         }
                         return;
                     }
-                    Change::Task(task) => {
+                    Change::Project(project) => {
+                        update(&s, |c| c.store.accept_committed_project(project));
+                        return;
+                    }
+                    Change::Task { task, tags, notify } => {
                         let id = task.id;
-                        if s.ctrl.borrow().store.settings().agent_notifications {
+                        if notify && s.ctrl.borrow().store.settings().agent_notifications {
                             crate::notifications::notify(&task);
                         }
-                        update(&s, |c| c.accept_agent_task(task));
+                        update(&s, |c| {
+                            c.store.accept_committed_tags(tags);
+                            c.accept_agent_task(*task)
+                        });
                         id
                     }
                     Change::Progress(id, message) => {

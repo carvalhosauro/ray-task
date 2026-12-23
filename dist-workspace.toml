@@ -22,8 +22,9 @@ install-updater = false
 allow-dirty = ["ci", "msi"]
 # Check the release plan on PRs without building
 pr-run-mode = "plan"
-# Linux menu entry helper and icons shipped next to the binary
+# Desktop integration and WSL2 setup helpers shipped next to the binary
 include = [
+  "scripts/test-wsl.py",
   "packaging/install-desktop.sh",
   "packaging/ray-task.desktop",
   "crates/app-slint/assets/icon/",

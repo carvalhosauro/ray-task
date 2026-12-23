@@ -8,10 +8,14 @@ const HELP: &str = "ray-task — sem argumentos abre o aplicativo
 
   ray-task --palette     Abre a paleta compacta para um atalho do sistema
   ray-task projects
+  ray-task create-project NOME
   ray-task list [--project NOME_OU_ID] [--status open|in_progress|blocked|done|all]
   ray-task get ID
   ray-task context ID [--limit 1..1000]
-  ray-task add TÍTULO [--project NOME_OU_ID]
+  ray-task add TÍTULO [--project NOME_OU_ID] [detalhes]
+  ray-task update ID [--title TÍTULO] [detalhes]
+    detalhes: [--notes TEXTO] [--due-date AAAA-MM-DD] [--due-time HH:MM] [--tag NOME]...
+    Use --clear-tags para retirar as tags e um texto vazio para remover notas, data ou hora.
   ray-task start|release|complete|reopen ID
   ray-task block ID MOTIVO
   ray-task unblock ID
@@ -102,8 +106,18 @@ fn parse(argv: Vec<String>) -> Result<(String, Value)> {
             positionals.push(arg);
             continue;
         };
-        if args.get(flag).is_some() || (flag == "git" && args.get("repo").is_some()) {
+        let key = match flag {
+            "due-date" => "due_date",
+            "due-time" => "due_time",
+            "clear-tags" => "tags",
+            _ => flag,
+        };
+        if args.get(key).is_some() || (flag == "git" && args.get("repo").is_some()) {
             return Err(format!("Opção repetida: {arg}"));
+        }
+        if flag == "clear-tags" {
+            args["tags"] = json!([]);
+            continue;
         }
         if flag == "today" {
             args["today"] = json!(true);
@@ -123,18 +137,27 @@ fn parse(argv: Vec<String>) -> Result<(String, Value)> {
                 args["repo"] = json!(path.to_str().ok_or("Caminho inválido.")?);
             }
             "limit" => args["limit"] = json!(value.parse::<i64>().map_err(|_| "Limite inválido.")?),
-            "file" => {
-                if args.get("files").is_none() {
-                    args["files"] = json!([]);
+            "file" | "tag" => {
+                let list = if flag == "tag" { "tags" } else { "files" };
+                if args.get(list).is_none() {
+                    args[list] = json!([]);
+                } else if list == "tags" && args[list] == json!([]) {
+                    return Err("Use --tag ou --clear-tags.".into());
                 }
-                args["files"].as_array_mut().unwrap().push(json!(value));
+                args[list].as_array_mut().unwrap().push(json!(value));
             }
+            "due-date" | "due-time" => args[key] = if value.is_empty() { Value::Null } else { json!(value) },
+            "title" if op == "update" => args[key] = json!(value),
+            "notes" => args[key] = json!(value),
             "agent" | "branch" | "pr" | "commit" | "project" | "status" => args[flag] = json!(value),
             _ => return Err(format!("Opção desconhecida: {arg}")),
         }
     }
     let mut words = positionals.into_iter();
-    if op == "add" {
+    let op = if op == "create-project" { "create_project".to_owned() } else { op };
+    if op == "create_project" {
+        args["name"] = json!(words.next().ok_or("Falta o nome do projeto.")?);
+    } else if op == "add" {
         args["title"] = json!(words.next().ok_or("Falta o título.")?);
     } else if let Some(id) = words.next() {
         args["id"] = json!(id.parse::<i64>().map_err(|_| "ID inválido.")?);
@@ -195,6 +218,9 @@ fn human(v: &Value) -> String {
     }
     if let Some(owner) = v["claimed_by"].as_str() {
         line.push_str(&format!("  @{owner}"));
+    }
+    if let Some(agent) = v["completed_by"].as_str() {
+        line.push_str(&format!("  concluída por @{agent}"));
     }
     if let Some(reason) = v["blocked_reason"].as_str() {
         line.push_str(&format!("  {reason}"));

@@ -87,17 +87,24 @@ with tempfile.TemporaryDirectory(dir=temp) as data, tempfile.TemporaryDirectory(
     run("git", "-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.org",
         "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "--no-gpg-sign", "-qm", "Test")
     sha = run("git", "-C", repo, "rev-parse", "HEAD").decode().strip()
-    task = call("codex", "add", title="Revisão WSL")
+    project = call("codex", "create_project", name="Teste WSL")
+    task = call("codex", "add", title="Revisão WSL", project=str(project["id"]))
     task_id = task["id"]
     call("codex", "start", id=task_id)
-    call("codex", "log", id=task_id, message="Git OK", repo=repo)
+    call("codex", "update", id=task_id, notes="Em revisão", tags=["WSL"], due_date="2028-02-29", due_time="09:00")
+    logged = call("codex", "log", id=task_id, message="Git OK", repo=repo)
     context = call("claude-code", "context", id=task_id)
     event = context["events"][0]
-    if (context["task"]["claimed_by"], event["branch"], event["commit"]) != ("codex", "feat/wsl", sha):
+    expected = {"claimed_by": "codex", "project": "Teste WSL", "tags": ["WSL"], "notes": "Em revisão",
+                "due_date": "2028-02-29", "due_time": "09:00"}
+    if any(context["task"].get(key) != value for key, value in expected.items()):
+        raise RuntimeError(context)
+    if not logged.get("id") or not logged.get("at") or event != logged or (event["branch"], event["commit"]) != ("feat/wsl", sha):
         raise RuntimeError(context)
     call("codex", "complete", id=task_id)
-    if json.loads(run(exe, "get", str(task_id), "--json", env=test_env))["status"] != "done":
+    completed = json.loads(run(exe, "get", str(task_id), "--json", env=test_env))
+    if completed["status"] != "done" or completed["completed_by"] != "codex":
         sys.exit("The Windows CLI did not see the completed task.")
-print("OK! MCP, banco compartilhado, Git do WSL e conclusão de tarefa verificados.")
+print("OK! MCP, banco compartilhado, projetos, edição, Git do WSL e autoria da conclusão verificados.")
 if options.setup:
     setup(options.setup, name)

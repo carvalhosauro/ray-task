@@ -180,6 +180,11 @@ fn invalid_cli_inputs_do_not_mutate_and_legacy_lock_prevents_migration() {
         &["projects", "--unknown", "x"],
         &["list", "--project"],
         &["history", "--today", "--today"],
+        &["create-project"],
+        &["update", "1", "--clear-tags", "--tag", "bug"],
+        &["update", "1", "--tag", "bug", "--clear-tags"],
+        &["add", "A", "--due-time", "13:00"],
+        &["add", "A", "--due-date", "2027-01-02", "--due-date", "2027-01-03"],
         &["nope"],
     ] {
         let out = cli(dir, args).arg("--json").output().unwrap();
@@ -242,7 +247,7 @@ fn mcp_session_uses_stdio_and_shares_state_with_cli() {
     assert_eq!(rows[0]["error"]["code"], -32700);
     assert_eq!(rows[1]["error"]["code"], -32600);
     assert_eq!(rows[2]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(rows[3]["result"]["tools"].as_array().unwrap().len(), 13);
+    assert_eq!(rows[3]["result"]["tools"].as_array().unwrap().len(), 15);
     let log = rows[3]["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "ray_task_log").unwrap();
     assert_eq!(log["inputSchema"]["properties"]["repo"]["type"], "string");
     assert_eq!(rows[13]["result"]["isError"], true);
@@ -476,6 +481,37 @@ fn running_desktop_observes_claims_and_keeps_its_own_edits() {
     assert_eq!(list["tasks"][0]["status"], "done");
     assert_eq!(list["tasks"][1]["title"], "Remota");
     assert_eq!(list["tasks"][2]["title"], "Outra");
+    result(live(&["create-project", "Equipe"]));
+    assert_eq!(ui.get_nav().row_data(3).unwrap().label, "Equipe");
+    let task = result(live(&[
+        "add",
+        "Corrigir",
+        "--project",
+        "Equipe",
+        "--tag",
+        "API",
+        "--tag",
+        "QA",
+        "--due-date",
+        "2028-01-01",
+        "--due-time",
+        "10:00",
+    ]));
+    let id = task["id"].as_i64().unwrap();
+    let edit = result(live(&["update", &id.to_string(), "--title", "Ajustar", "--notes", "Rever", "--due-date", "", "--tag", "Teste"]));
+    assert!(edit["due_date"].is_null() && edit["due_time"].is_null());
+    {
+        let ctrl = binding.controller();
+        let task = ctrl.store.task(id).unwrap();
+        assert_eq!(task.notes, "Rever");
+        assert_eq!(task.title, "Ajustar");
+        assert_eq!(ctrl.store.tag(task.tags[0]).unwrap().name, "Teste");
+    }
+    result(live(&["update", &id.to_string(), "--clear-tags"]));
+    assert!(binding.controller().store.task(id).unwrap().tags.is_empty());
+    actions.invoke_new_project();
+    actions.invoke_prompt_accept("Local".into());
+    assert_eq!(binding.controller().store.project(2).unwrap().name, "Local");
     assert_eq!(writer.shutdown(Duration::from_secs(2)), Some(0));
     actions.invoke_show_activity(0);
     assert!(!actions.get_activity_error().is_empty());
@@ -636,4 +672,130 @@ printf '%s|%s\n' "$4" "$5" >> "$RAY_TEST_ALERT_LOG"
     send("complete", json!({"id":1,"agent":"a"}));
     wait_for(2);
     assert_eq!(writer.shutdown(Duration::from_secs(2)), Some(0));
+}
+
+#[test]
+fn mcp_task_details_are_atomic_and_owned() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |tool: &str, args| {
+        wsl_result(wsl_call(cli(dir, &["mcp", "--agent", "codex", "--wsl", "Ubuntu"]), &format!("ray_task_{tool}"), args))
+    };
+    let ok = |tool, args| {
+        let result = call(tool, args);
+        assert_eq!(result["isError"], false, "{result}");
+        result["structuredContent"].clone()
+    };
+    let project = ok("create_project", json!({"name":"  Loja  "}));
+    assert_eq!(project["name"], "Loja");
+    assert_eq!(ok("create_project", json!({"name":"loja"})), project);
+    assert_eq!(ok("projects", json!({}))["projects"], json!([project]));
+    let task = ok(
+        "add",
+        json!({"title":"Vendas","notes":"Conferir","due_date":"2028-02-29","due_time":"09:05",
+        "project":"Loja","tags":["bug","API","api"]}),
+    );
+    assert_eq!(task["tags"], json!(["bug", "API"]));
+    assert_eq!(task["tag_ids"], json!([1, 2]));
+    assert_eq!(task["due_time"], "09:05");
+    assert_eq!(task, ok("get", json!({"id":1})));
+    assert_eq!(ok("history", json!({"id":1}))["events"].as_array().unwrap().len(), 1);
+    ok("create_project", json!({"name":"Outro"}));
+    ok("add", json!({"title":"Em outro projeto","project":"Outro","tags":["QA"]}));
+    for args in [
+        json!({"id":1}),
+        json!({"id":1,"notes":null}),
+        json!({"id":1,"tags":[""]}),
+        json!({"id":1,"notes":"Não salvar","due_date":"2027-02-29"}),
+        json!({"id":1,"due_time":"24:00"}),
+        json!({"id":1,"due_time":"08:00","due_date":null}),
+        json!({"id":1,"tags":[],"tag_ids":[]}),
+        json!({"id":1,"tag_ids":[3],"title":"Não salvar"}),
+        json!({"id":1,"tag_ids":[999]}),
+        json!({"id":1,"tag_ids":[0]}),
+        json!({"id":1,"title":" "}),
+    ] {
+        assert_eq!(call("update", args.clone())["isError"], true, "{args}");
+    }
+    assert_eq!(call("add", json!({"title":"Sem projeto","tags":["QA"]}))["isError"], true);
+    assert_eq!(ok("get", json!({"id":1})), task);
+    let edit = ok("update", json!({"id":1,"tag_ids":[2,2]}));
+    assert_eq!(edit["tags"], json!(["API"]));
+    assert_eq!(edit["notes"], "Conferir");
+    assert_eq!(edit["due_date"], "2028-02-29");
+    assert_eq!(edit, ok("update", json!({"id":1,"tags":["api"]})));
+    let history = ok("history", json!({"id":1}));
+    assert_eq!(history["events"].as_array().unwrap().len(), 2);
+    assert_eq!(history["events"][0]["kind"], "updated");
+    assert_eq!(history["events"][0]["agent"], "codex");
+    ok("start", json!({"id":1}));
+    assert_eq!(call("update", json!({"id":1,"agent":"claude-code","notes":"Não salvar"}))["isError"], true);
+    let edit = ok("update", json!({"id":1,"title":"Revisar","notes":"","due_time":null,"tags":[]}));
+    assert_eq!(edit["title"], "Revisar");
+    assert_eq!(edit["notes"], "");
+    assert!(edit["due_time"].is_null());
+    assert_eq!(edit["due_date"], "2028-02-29");
+    assert_eq!(edit["tags"], json!([]));
+    let event = ok("log", json!({"id":1,"message":"Pronto","files":["vendas.rs"]}));
+    assert!(event["id"].is_number() && event["at"].is_string());
+    assert_eq!(event, ok("history", json!({"id":1}))["events"][0]);
+    let done = ok("complete", json!({"id":1}));
+    assert_eq!(done["completed_by"], "codex");
+    assert!(done["claimed_by"].is_null() && done["latest_progress"].is_null());
+    assert_eq!(ok("complete", json!({"id":1,"agent":"claude-code"})), done);
+    assert_eq!(ok("list", json!({"status":"done","project":"Loja"}))["tasks"], json!([done]));
+    assert_eq!(ok("context", json!({"id":1}))["task"], done);
+    assert!(ok("reopen", json!({"id":1}))["completed_by"].is_null());
+    assert_eq!(ok("complete", json!({"id":1,"agent":"claude-code"}))["completed_by"], "claude-code");
+    assert_eq!(run(dir, &["get", "1"])["completed_by"], "claude-code");
+    assert!(String::from_utf8(cli(dir, &["get", "1"]).output().unwrap().stdout).unwrap().contains("@claude-code"));
+}
+
+#[test]
+fn simultaneous_mcp_claims_have_one_winner_and_one_started_event() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::Barrier;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let barrier = Barrier::new(2);
+    let client = |name: &str| {
+        let mut child =
+            cli(dir, &["mcp", "--agent", name, "--wsl", "Ubuntu-24.04"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        writeln!(input, "{}", json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}})).unwrap();
+        assert!(lines.next().unwrap().unwrap().contains("serverInfo"));
+        writeln!(input, "{}", json!({"jsonrpc":"2.0","method":"notifications/initialized"})).unwrap();
+        (child, input, lines)
+    };
+    let mut codex = client("codex");
+    let mut claude = client("claude-code");
+    for _ in 0..20 {
+        let id = run(dir, &["add", "Disputa"])["id"].as_i64().unwrap();
+        let request = json!({"jsonrpc":"2.0","id":id+1,"method":"tools/call","params":{"name":"ray_task_start","arguments":{"id":id}}});
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                barrier.wait();
+                writeln!(codex.1, "{request}").unwrap();
+            });
+            barrier.wait();
+            writeln!(claude.1, "{request}").unwrap();
+            first.join().unwrap();
+        });
+        let a: Value = serde_json::from_str(&codex.2.next().unwrap().unwrap()).unwrap();
+        let b: Value = serde_json::from_str(&claude.2.next().unwrap().unwrap()).unwrap();
+        let (winner, ok, denied) = if a["result"]["isError"] == false { ("codex", a, b) } else { ("claude-code", b, a) };
+        assert_eq!(ok["result"]["structuredContent"]["claimed_by"], winner);
+        assert_eq!(denied["result"]["isError"], true);
+        assert!(denied["result"]["content"][0]["text"].as_str().unwrap().contains(&format!("em andamento com {winner}")));
+        let context = run(dir, &["context", &id.to_string()]);
+        assert_eq!(context["task"]["claimed_by"], winner);
+        assert_eq!(context["events"].as_array().unwrap().len(), 2);
+        assert_eq!(context["events"][0]["kind"], "started");
+        assert_eq!(context["events"][0]["agent"], winner);
+    }
+    for (mut child, input, _) in [codex, claude] {
+        drop(input);
+        assert!(child.wait().unwrap().success());
+    }
 }
