@@ -1,3 +1,4 @@
+pub mod capture;
 pub mod clock;
 pub mod error;
 pub mod model;

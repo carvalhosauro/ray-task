@@ -1,3 +1,5 @@
+export struct PaletteRow { title: string, detail: string, kind: string }
+
 export struct TagChip { id: int, name: string }
 
 // kind: 0 = Hoje, 1 = Próximos, 2 = Entrada, 3 = projeto
@@ -15,6 +17,8 @@ export struct TaskItem {
     group-header: string,
     group-sub: string,
     meta: string,
+    progress: string,
+    blocked: bool,
     tone: int,
     project-name: string,
     project-color: color,
@@ -37,3 +41,5 @@ export struct ProjectChoice { id: int, label: string, color: color }
 
 // Linha da ajuda de atalhos: teclas e o que fazem.
 export struct HelpItem { keys: string, text: string }
+
+export struct ActivityItem { task-id: int, task-title: string, label: string, time: string, detail: string, refs: string, alert: bool, done: bool }

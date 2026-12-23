@@ -1,0 +1,161 @@
+import { Theme } from "theme.slint";
+import { Launcher } from "globals.slint";
+import { Icon } from "components.slint";
+
+component KeyCap inherits Rectangle {
+    in property <string> label;
+    height: 21px;
+    width: caption.preferred-width + 12px;
+    background: Theme.selection.with-alpha(0.65);
+    border-radius: 5px;
+    caption := Text { text: root.label; color: Theme.sub; font-size: 11px; font-weight: 500; }
+}
+
+export component CommandPalette inherits Rectangle {
+    background: #00000050;
+    TouchArea { clicked => { Launcher.dismiss(); } }
+    panel := Rectangle {
+        property <length> pitch: min(46px, (self.height - 142px) / 6);
+        width: Launcher.compact ? root.width : min(610px, root.width - 40px);
+        height: Launcher.compact ? root.height : min(414px, root.height - 36px);
+        background: Theme.pop;
+        border-radius: Launcher.compact ? 0px : 15px;
+        drop-shadow-blur: 32px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: #00000035;
+        clip: true;
+        accessible-role: groupbox;
+        accessible-label: "Paleta de comandos";
+        TouchArea { }
+        VerticalLayout {
+            HorizontalLayout {
+                height: 62px;
+                padding-left: 20px;
+                padding-right: 18px;
+                spacing: 12px;
+                Rectangle {
+                    width: 19px;
+                    Icon { size: 19px; source: @image-url("icons/search.svg"); colorize: Theme.accent; }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    input := TextInput {
+                        color: Theme.text;
+                        font-size: 17px;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accessible-label: "Buscar tarefa ou comando";
+                        init => { self.focus(); }
+                        edited => { Launcher.search(self.text); }
+                        accepted => { Launcher.pick(Launcher.current); }
+                        key-pressed(event) => {
+                            if event.text == Key.Escape { Launcher.dismiss(); return accept; }
+                            if event.text == Key.Tab { Launcher.cycle(); return accept; }
+                            if event.text == Key.UpArrow { Launcher.step(-1); return accept; }
+                            if event.text == Key.DownArrow { Launcher.step(1); return accept; }
+                            if event.modifiers.control && event.text == Key.Return {
+                                Launcher.pick(Launcher.create-index);
+                                return accept;
+                            }
+                            if event.modifiers.control && (event.text == "k" || event.text == "K") {
+                                Launcher.dismiss();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    if input.text == "" : Text {
+                        x: 0px; text: "Buscar ou criar tarefa…"; color: Theme.sub; font-size: 17px;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle {
+                    width: esc.width;
+                    esc := KeyCap { label: "Esc"; }
+                    TouchArea { clicked => { Launcher.dismiss(); } }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            HorizontalLayout {
+                height: 34px; padding-left: 20px; padding-right: 20px;
+                Text {
+                    text: input.text == "" ? "Tarefas e comandos" : "Resultados";
+                    font-weight: 600; color: Theme.sub; font-size: 12px; vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if Launcher.create-index >= 0 : Text {
+                    text: "Ctrl + Enter para criar";
+                    color: Theme.sub; font-size: 12px; vertical-alignment: center;
+                }
+            }
+            results := Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: Launcher.rows.length * panel.pitch;
+                property <int> selected: Launcher.current;
+                changed selected => {
+                    let top = self.selected * panel.pitch;
+                    if top + self.content-y < 0px { self.content-y = -top; }
+                    if top + self.content-y + panel.pitch > self.height { self.content-y = self.height - top - panel.pitch; }
+                }
+                for row[i] in Launcher.rows : Rectangle {
+                    x: 9px; y: i * panel.pitch; width: results.width - 18px; height: panel.pitch - 1px; border-radius: 9px;
+                    property <bool> active: Launcher.current == i;
+                    background: active ? Theme.accent.with-alpha(0.16) : touch.has-hover ? Theme.selection.with-alpha(0.5) : transparent;
+                    accessible-role: list-item;
+                    accessible-label: row.title + " " + row.detail;
+                    accessible-action-default => { Launcher.pick(i); }
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 12px; spacing: 12px;
+                        Rectangle {
+                            width: 18px;
+                            if row.kind == "task" : Rectangle {
+                                width: 15px; height: 15px; border-radius: 8px;
+                                border-width: 1.5px; border-color: active ? Theme.accent : Theme.sub;
+                            }
+                            if row.kind != "task" : Icon {
+                                size: 16px;
+                                source: row.kind == "create" ? @image-url("icons/plus.svg") :
+                                    row.kind == "history" ? @image-url("icons/clock.svg") :
+                                    row.kind == "settings" ? @image-url("icons/sliders.svg") :
+                                    row.kind == "blocked" ? @image-url("icons/clock.svg") :
+                                    @image-url("icons/arrow-right.svg");
+                                colorize: row.kind == "blocked" ? Theme.orange : row.kind == "create" || active ? Theme.accent : Theme.sub;
+                            }
+                        }
+                        Text {
+                            text: row.title; font-size: 14px; font-weight: active ? 600 : 500;
+                            color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: row.detail; font-size: 12px; color: row.kind == "blocked" ? Theme.orange : Theme.sub;
+                            vertical-alignment: center; max-width: results.width * 0.44; overflow: elide;
+                        }
+                    }
+                    Rectangle {
+                        background: Theme.accent.with-alpha(0.09);
+                        border-radius: 9px;
+                        opacity: touch.pressed ? 1 : 0;
+                        animate opacity { duration: 100ms; easing: ease-out; }
+                    }
+                    touch := TouchArea { clicked => { Launcher.pick(i); } }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            Rectangle {
+                height: 44px;
+                HorizontalLayout {
+                    padding-left: 18px; padding-right: 16px; spacing: 7px;
+                    Rectangle { width: tab-key.width; tab-key := KeyCap { label: "Tab"; } }
+                    Text {
+                        text: "Criar em " + Launcher.destination; overflow: elide; color: Theme.sub;
+                        font-size: 12px; vertical-alignment: center; horizontal-stretch: 1;
+                    }
+                    Text { text: Launcher.current == Launcher.create-index ? "Criar" : "Abrir"; color: Theme.text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                    Rectangle { width: enter-key.width; enter-key := KeyCap { label: "Enter"; } }
+                }
+                TouchArea { width: parent.width / 2; clicked => { Launcher.cycle(); } }
+            }
+        }
+    }
+}

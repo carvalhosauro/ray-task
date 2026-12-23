@@ -12,8 +12,18 @@ pub const UNDO_LIMIT: usize = 20;
 #[derive(Debug, Clone)]
 pub(crate) enum UndoEntry {
     Deleted(Task),
-    Completed { id: TaskId, previous: Option<DateTime<Utc>>, owner: Option<String> },
-    Moved { id: TaskId, project_id: Option<ProjectId>, tags: Vec<TagId> },
+    Completed {
+        id: TaskId,
+        previous: Option<DateTime<Utc>>,
+        owner: Option<String>,
+        blocked_reason: Option<String>,
+        progress: Option<String>,
+    },
+    Moved {
+        id: TaskId,
+        project_id: Option<ProjectId>,
+        tags: Vec<TagId>,
+    },
 }
 
 pub struct Store {
@@ -72,6 +82,10 @@ impl Store {
         self.projects.iter().find(|p| p.id == id)
     }
 
+    pub fn tags(&self) -> &[Tag] {
+        &self.tags
+    }
+
     pub fn tag(&self, id: TagId) -> Option<&Tag> {
         self.tags.iter().find(|t| t.id == id)
     }
@@ -80,6 +94,10 @@ impl Store {
         let mut tags: Vec<&Tag> = self.tags.iter().filter(|t| t.project_id == project_id).collect();
         tags.sort_by_key(|t| t.name.to_lowercase());
         tags
+    }
+
+    pub fn open_tasks(&self) -> impl Iterator<Item = &Task> {
+        self.tasks.values().filter(|task| !task.is_done())
     }
 
     pub fn task(&self, id: TaskId) -> Option<&Task> {
@@ -104,6 +122,13 @@ impl Store {
         if self.settings.theme != theme {
             self.settings.theme = theme;
             self.push_setting(SETTING_THEME, theme.as_str().to_string());
+        }
+    }
+
+    pub fn set_agent_notifications(&mut self, on: bool) {
+        if self.settings.agent_notifications != on {
+            self.settings.agent_notifications = on;
+            self.push_setting(SETTING_AGENT_NOTIFICATIONS, if on { "1" } else { "0" }.to_string());
         }
     }
 
@@ -196,6 +221,24 @@ impl Store {
         self.tasks.insert(task.id, task);
     }
 
+    pub fn accept_committed_project(&mut self, project: Project) {
+        self.next_project = self.next_project.max(project.id + 1);
+        self.projects.push(project);
+    }
+
+    pub fn accept_committed_tags(&mut self, tags: Vec<Tag>) {
+        for tag in tags {
+            self.next_tag = self.next_tag.max(tag.id + 1);
+            self.tags.push(tag);
+        }
+    }
+
+    pub fn accept_progress(&mut self, id: TaskId, message: String) {
+        if let Some(task) = self.tasks.get_mut(&id).filter(|t| t.claimed_by.is_some()) {
+            task.latest_progress = Some(message);
+        }
+    }
+
     pub fn set_claim(&mut self, id: TaskId, agent: &str, start: bool) -> Result<(), DomainError> {
         let task = self.task_mut(id)?;
         if task.is_done() {
@@ -207,12 +250,41 @@ impl Store {
             }
         }
         if task.claimed_by.is_some() != start {
+            task.blocked_reason = None;
+            task.latest_progress = None;
             task.claimed_by = start.then(|| agent.to_owned());
             self.save_task(id);
         }
         Ok(())
     }
+
+    pub fn set_blocked(&mut self, id: TaskId, agent: &str, reason: Option<&str>) -> Result<(), DomainError> {
+        let task = self.task_mut(id)?;
+        let owner = task.claimed_by.as_ref().ok_or(DomainError::NotClaimed(id))?;
+        if owner != agent {
+            return Err(DomainError::Claimed(id, owner.clone()));
+        }
+        let reason = reason.map(str::trim);
+        if reason == Some("") {
+            return Err(DomainError::EmptyReason);
+        }
+        if task.blocked_reason.as_deref() != reason {
+            task.blocked_reason = reason.map(str::to_owned);
+            self.save_task(id);
+        }
+        Ok(())
+    }
+
     pub fn create_task(&mut self, context: View, title: &str) -> Result<TaskId, DomainError> {
+        self.create_with(context, title, None)
+    }
+
+    pub fn capture_task(&mut self, context: View, input: &str) -> Result<TaskId, DomainError> {
+        let capture = crate::capture::parse(input, self.today(), context);
+        self.create_with(context, &capture.title, Some(&capture))
+    }
+
+    fn create_with(&mut self, context: View, title: &str, capture: Option<&crate::capture::Capture>) -> Result<TaskId, DomainError> {
         let title = normalize_name(title).ok_or(DomainError::EmptyTitle)?;
         let today = self.today();
         let (project_id, due) = match context {
@@ -226,6 +298,13 @@ impl Store {
                 (Some(pid), None)
             }
         };
+        let mut tags = Vec::new();
+        if let (Some(project), Some(capture)) = (project_id, capture) {
+            for name in &capture.tags {
+                tags.push(self.ensure_tag(project, name)?);
+            }
+        }
+        let due = capture.map_or(due, |c| c.due);
         let id = self.next_task;
         self.next_task += 1;
         let sort_order = self.next_sort;
@@ -238,11 +317,14 @@ impl Store {
             notes: String::new(),
             due,
             completed_at: None,
+            completed_by: None,
             claimed_by: None,
+            blocked_reason: None,
+            latest_progress: None,
             sort_order,
             created_at: now,
             updated_at: now,
-            tags: Vec::new(),
+            tags,
         };
         self.ops.push(WriteOp::UpsertTask(task.clone()));
         self.tasks.insert(id, task);
@@ -261,6 +343,37 @@ impl Store {
         Ok(())
     }
 
+    /// Altera os detalhes juntos e grava uma vez, inclusive quando só as tags mudaram.
+    pub fn update_details(
+        &mut self,
+        id: TaskId,
+        title: &str,
+        notes: &str,
+        due: Option<Due>,
+        mut tags: Vec<TagId>,
+    ) -> Result<(), DomainError> {
+        let title = normalize_name(title).ok_or(DomainError::EmptyTitle)?;
+        let task = self.task(id).ok_or(DomainError::TaskNotFound(id))?;
+        tags.sort_unstable();
+        tags.dedup();
+        for &tag in &tags {
+            let project = self.tag(tag).ok_or(DomainError::TagNotFound(tag))?.project_id;
+            if Some(project) != task.project_id {
+                return Err(DomainError::TagProjectMismatch);
+            }
+        }
+        if task.title == title && task.notes == notes && task.due == due && task.tags == tags {
+            return Ok(());
+        }
+        let task = self.task_mut(id)?;
+        task.title = title;
+        task.notes = notes.to_owned();
+        task.due = due;
+        task.tags = tags;
+        self.save_task(id);
+        Ok(())
+    }
+
     pub fn set_due(&mut self, id: TaskId, due: Option<Due>) -> Result<(), DomainError> {
         let task = self.task_mut(id)?;
         if task.due == due {
@@ -273,13 +386,20 @@ impl Store {
 
     /// Retorna `true` se a tarefa ficou concluída.
     pub fn toggle_complete(&mut self, id: TaskId) -> Result<bool, DomainError> {
+        self.toggle_complete_as(id, "desktop")
+    }
+
+    pub fn toggle_complete_as(&mut self, id: TaskId, agent: &str) -> Result<bool, DomainError> {
         let now = self.clock.now_utc();
         let task = self.task_mut(id)?;
         let previous = task.completed_at;
         task.completed_at = if previous.is_some() { None } else { Some(now) };
         let done = task.completed_at.is_some();
+        task.completed_by = done.then(|| agent.to_owned());
         let owner = task.claimed_by.take();
-        self.remember(UndoEntry::Completed { id, previous, owner });
+        let blocked_reason = task.blocked_reason.take();
+        let progress = task.latest_progress.take();
+        self.remember(UndoEntry::Completed { id, previous, owner, blocked_reason, progress });
         self.save_task(id);
         Ok(done)
     }
@@ -405,10 +525,13 @@ impl Store {
                     self.save_task(id);
                     return true;
                 }
-                UndoEntry::Completed { id, previous, owner } => {
+                UndoEntry::Completed { id, previous, owner, blocked_reason, progress } => {
                     let Some(task) = self.tasks.get_mut(&id) else { continue };
                     task.completed_at = previous;
+                    task.completed_by = previous.map(|_| "desktop".to_owned());
                     task.claimed_by = owner;
+                    task.blocked_reason = blocked_reason;
+                    task.latest_progress = progress;
                     self.save_task(id);
                     return true;
                 }

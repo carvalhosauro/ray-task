@@ -73,7 +73,9 @@ Every number is a test you can run: [`crates/core/tests/perf.rs`](crates/core/te
 | `Ctrl+Z` | Undo |
 | `Ctrl+1` / `2` / `3` | Today / Upcoming / Inbox |
 | `Ctrl+4` … `Ctrl+9` | Projects, in sidebar order |
+| `Ctrl+K` | Search tasks, run commands or capture a task |
 | `Ctrl+F` | Filter the current view |
+| `Ctrl+H` | Recent activity for the selected task or all tasks |
 | `Ctrl+,` | Settings |
 | `F1` / `?` | Shortcut list |
 
@@ -81,19 +83,32 @@ Right-click a project to rename, recolor or delete it. Click an open tag to remo
 
 > The interface is currently in Brazilian Portuguese. Translations are welcome, see [CONTRIBUTING](CONTRIBUTING.md).
 
+### Command palette
+
+Press `Ctrl+K` or click **Buscar** to search open tasks across projects, switch lists or run commands. Type a few letters in order, even without accents. Use `↑` and `↓` to move, `Enter` to open the selected result and `Esc` to go back.
+
+For quick capture, type `Revisar checkout amanhã 14h #backend`. The creation row previews the title, date, time and tags. Press `Tab` to cycle through destinations and `Ctrl+Enter` to create directly. The parser recognizes trailing `hoje`, `amanhã`, `amanha`, `14h`, `14h30` and `14:30`. Choose a project to save hashtags as tags. Other lists keep them in the title. Use `Ctrl+N` for a literal title.
+
+`Ctrl+K` works while ray-task has focus. For a global shortcut on KDE Plasma (with `gdbus`) or Windows (default profile), open **Configurações → Paleta de comandos** and choose `Ctrl+Alt+K` or `Ctrl+Alt+R`. The default is **Desativado**. If another app uses the same keys, try the other combination.
+
+On other desktops, bind the executable's absolute path with `--palette` in your system settings. The compact palette reuses a running window for the same data directory. Press `Esc` to minimize that window or close a standalone palette. Your desktop controls which window gets focus next.
+
 ## CLI and MCP
 
-Share a task list with local agents through the command line or MCP. The desktop shows who is working on each claimed task. Agents can read the history when they resume work.
+Share a task list with local agents through the command line or MCP. The desktop shows who is working on each claimed task, their latest progress and any blocker. Open the clock in the list header for recent activity or press `Ctrl+H` for the selected task. Agents can create projects, update task details and read `context` when they resume work. Completed tasks include `completed_by` so another agent can see who finished them.
 
 ```sh
 ray-task list --status open --json
 ray-task start 42 --agent codex
-ray-task log 42 "Login tests passed" --agent codex --file tests/login.rs
+ray-task log 42 "Login tests passed" --agent codex --file tests/login.rs --branch feat/login --pr "#7"
+ray-task context 42 --json
 ray-task complete 42 --agent codex
 ray-task history --today --json
 ```
 
-Replace `42` with a task ID from the list. See [the agent guide](docs/agents.md) for build instructions, a sandbox example, and MCP client setup.
+Replace `42` with a task ID from the list. Add `--git` to `log` to capture the current branch and commit automatically. MCP clients can pass an absolute working directory as `repo`. See [the agent guide](docs/agents.md) for build instructions, a sandbox example, and MCP client setup.
+
+**Windows desktop with Codex or Claude Code in WSL2** — [Register the Windows executable in WSL2](docs/agents.md#windows-desktop-with-agents-in-wsl2) to share your desktop list and capture Git references from Linux repositories.
 
 ## Install
 

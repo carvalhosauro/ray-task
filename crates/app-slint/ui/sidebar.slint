@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { NavItem } from "types.slint";
-import { Actions, Prefs } from "globals.slint";
+import { Launcher, Actions, Prefs } from "globals.slint";
 import { Icon, IconButton, MenuPanel, MenuEntry, DialogButton } from "components.slint";
 
 component NavRowView inherits Rectangle {
@@ -105,8 +105,9 @@ export component Sidebar inherits Rectangle {
         border-radius: 8px;
         background: Theme.field;
         accessible-role: button;
-        accessible-label: "Buscar";
-        TouchArea { clicked => { Actions.toggle-filter(); } }
+        accessible-label: "Buscar tarefas e comandos";
+        accessible-action-default => { Launcher.open(false); }
+        TouchArea { clicked => { Launcher.open(false); } }
         HorizontalLayout {
             padding-left: 10px;
             padding-right: 8px;
@@ -116,7 +117,7 @@ export component Sidebar inherits Rectangle {
                 Icon { size: 14px; source: @image-url("icons/search.svg"); colorize: Theme.sub; }
             }
             Text { text: "Buscar"; color: Theme.sub; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
-            Text { text: "Ctrl F"; color: Theme.faint; font-size: 11px; vertical-alignment: center; }
+            Text { text: "Ctrl K"; color: Theme.faint; font-size: 11px; vertical-alignment: center; }
         }
     }
 

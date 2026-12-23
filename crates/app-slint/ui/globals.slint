@@ -1,7 +1,30 @@
-import { ProjectChoice, CalCell, TagKey, HelpItem } from "types.slint";
+import { PaletteRow, ProjectChoice, CalCell, TagKey, HelpItem, ActivityItem } from "types.slint";
+
+export global Launcher {
+    in property <bool> visible;
+    in property <bool> compact;
+    in property <[PaletteRow]> rows;
+    in property <int> current;
+    in property <int> create-index: -1;
+    in property <string> destination;
+    callback open(bool);
+    callback search(string);
+    callback step(int);
+    callback cycle();
+    callback pick(int);
+    callback dismiss();
+}
 
 export global Actions {
     callback agent-request();
+    // -1 fechado, 0 todas as tarefas, ID positivo para o histórico de uma tarefa.
+    callback show-activity(int);
+    in property <int> activity-id: -1;
+    in property <string> activity-title;
+    in property <string> activity-error;
+    in property <[ActivityItem]> activity-rows;
+    in-out property <int> activity-scroll;
+    callback set-agent-notifications(bool);
     // navegação
     callback select-nav(int);
     callback open-settings();
@@ -81,8 +104,15 @@ export global Actions {
 
 // Estado das configurações e do aviso de atualização (preenchido pelo Rust).
 export global Prefs {
+    in property <bool> hotkey-supported;
+    in property <bool> hotkey-busy;
+    in property <int> hotkey;
+    in property <string> hotkey-status;
+    callback configure-hotkey(int);
     in property <int> theme-mode;
+    in property <bool> agent-notifications;
     in property <bool> update-check: true;
+    in property <bool> preview;
     in property <string> version;
     in property <string> update-status;
     // versão nova disponível ("" = nenhuma) e o resumo das notas

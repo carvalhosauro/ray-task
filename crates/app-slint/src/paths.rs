@@ -16,9 +16,10 @@ impl Paths {
             let data = PathBuf::from(dir);
             return Self { db: data.join("ray-task.db"), lock: data.join("ray-task.lock"), log_dir: data };
         }
-        let data = dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("ray-task");
-        let log_dir = dirs::state_dir().map(|d| d.join("ray-task")).unwrap_or_else(|| data.clone());
-        let lock = dirs::runtime_dir().map(|d| d.join("ray-task.lock")).unwrap_or_else(|| data.join("ray-task.lock"));
+        let profile = if cfg!(feature = "preview") { "ray-task-preview" } else { "ray-task" };
+        let data = dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join(profile);
+        let log_dir = dirs::state_dir().map(|d| d.join(profile)).unwrap_or_else(|| data.clone());
+        let lock = dirs::runtime_dir().map(|d| d.join(format!("{profile}.lock"))).unwrap_or_else(|| data.join("ray-task.lock"));
         Self { db: data.join("ray-task.db"), log_dir, lock }
     }
 }

@@ -1,0 +1,118 @@
+import { Theme } from "theme.slint";
+import { Actions } from "globals.slint";
+import { IconButton } from "components.slint";
+
+export component ActivityOverlay inherits Rectangle {
+    background: #00000050;
+    TouchArea { clicked => { Actions.escape(); } }
+    Rectangle {
+        width: min(586px, root.width - 48px);
+        height: min(500px, root.height - 48px);
+        background: Theme.pop;
+        border-radius: 14px;
+        drop-shadow-blur: 32px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: #00000030;
+        accessible-role: groupbox;
+        accessible-label: "Histórico de atividades";
+        TouchArea { }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: "Atividade recente"; font-size: 18px; font-weight: 700; color: Theme.text; }
+                    Text {
+                        text: Actions.activity-id == 0 ? "Todas as tarefas" : Actions.activity-title;
+                        font-size: 13px; color: Theme.sub; overflow: elide;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                IconButton { icon: @image-url("icons/xmark.svg"); label: "Fechar histórico"; clicked => { Actions.escape(); } }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+                if Actions.activity-rows.length == 0 : Text {
+                    text: Actions.activity-error == "" ? "Nenhuma atividade registrada." : Actions.activity-error;
+                    font-size: 14px;
+                    color: Theme.sub;
+                    wrap: word-wrap;
+                }
+                feed := Flickable {
+                    content-width: self.width;
+                    content-height: events.preferred-height;
+                    property <int> scope: Actions.activity-id;
+                    changed scope => { self.content-y = 0px; }
+                    property <int> scroll: Actions.activity-scroll;
+                    changed scroll => {
+                        self.content-y = clamp(self.content-y + (self.scroll > 0 ? -64px : 64px), min(0px, self.height - self.content-height), 0px);
+                    }
+                    events := VerticalLayout {
+                        alignment: start;
+                        for entry in Actions.activity-rows : HorizontalLayout {
+                            spacing: 12px;
+                            Rectangle {
+                                width: 14px;
+                                Rectangle { width: 1px; height: parent.height; background: Theme.line; }
+                                Rectangle {
+                                    y: 10px; width: 14px; height: 14px; border-radius: 7px;
+                                    background: Theme.pop;
+                                    Rectangle {
+                                        width: 8px; height: 8px; border-radius: 4px;
+                                        background: entry.alert ? Theme.orange : entry.done ? #30B969 : Theme.accent;
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                padding-top: 8px;
+                                padding-bottom: 12px;
+                                spacing: 5px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: entry.label; font-size: 13px; font-weight: 600;
+                                        color: entry.alert ? Theme.orange : Theme.text;
+                                        horizontal-stretch: 1; overflow: elide;
+                                    }
+                                    Text { text: entry.time; font-size: 12px; color: Theme.sub; }
+                                }
+                                if entry.task-title != "" : Text {
+                                    text: entry.task-title; font-size: 13px; color: link.has-hover ? Theme.accent : Theme.text;
+                                    overflow: elide;
+                                    accessible-role: button;
+                                    accessible-label: entry.task-title;
+                                    accessible-action-default => { Actions.show-activity(entry.task-id); }
+                                    link := TouchArea { clicked => { Actions.show-activity(entry.task-id); } }
+                                }
+                                if entry.detail != "" : Text {
+                                    text: entry.detail; font-size: 13px; color: Theme.text; wrap: word-wrap;
+                                }
+                                if entry.refs != "" : Text {
+                                    text: entry.refs; font-size: 12px; color: Theme.sub; wrap: char-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                if Actions.activity-id > 0 : Text {
+                    text: "Todas as tarefas"; color: Theme.accent; font-size: 13px;
+                    accessible-role: button;
+                    accessible-action-default => { Actions.show-activity(0); }
+                    TouchArea { clicked => { Actions.show-activity(0); } }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: (Actions.activity-rows.length == 100 ? "Últimos 100 eventos" : Actions.activity-rows.length == 1 ? "1 evento" : "\{Actions.activity-rows.length} eventos") + "   ·   ↑ ↓ rolar   ·   Esc fechar";
+                    color: Theme.sub; font-size: 12px;
+                }
+            }
+        }
+    }
+}

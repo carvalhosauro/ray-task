@@ -9,6 +9,10 @@ repository.workspace = true
 authors = ["Gustavo Carvalho"]
 description = "Keyboard-first TODO app for the desktop. Local SQLite, no account."
 
+[features]
+# Portable builds for testing migrations and MCP without touching the installed app.
+preview = []
+
 [dependencies]
 ray-core = { path = "../core" }
 gus-list = { path = "../gus-list" }

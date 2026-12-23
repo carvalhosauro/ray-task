@@ -174,6 +174,25 @@ pub fn next_monday(today: NaiveDate) -> NaiveDate {
     today + Days::new(7 - weekday(today) as u64)
 }
 
+pub(crate) fn agent_name(agent: &str) -> &str {
+    match agent {
+        "desktop" => "Você",
+        "import" => "Importação",
+        "cli" => "Terminal",
+        "codex" => "Codex",
+        "claude-code" => "Claude Code",
+        other => other,
+    }
+}
+
+pub(crate) fn progress(task: &ray_core::Task) -> String {
+    task.blocked_reason
+        .as_ref()
+        .or(task.latest_progress.as_ref())
+        .map(|text| text.trim().lines().next().unwrap_or_default().chars().take(200).collect())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

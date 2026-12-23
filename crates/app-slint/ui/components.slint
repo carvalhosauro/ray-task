@@ -90,6 +90,7 @@ export component IconButton inherits Rectangle {
     border-radius: 8px;
     accessible-role: button;
     accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
     background: touch.has-hover ? Theme.selection.with-alpha(0.55) : transparent;
     touch := TouchArea {
         clicked => { root.clicked(); }

@@ -25,7 +25,7 @@ pub enum Outcome {
 
 impl Shortcut {
     pub fn from_env() -> Option<Self> {
-        if std::env::var_os(OPT_OUT_VAR).is_some() {
+        if cfg!(feature = "preview") || std::env::var_os(OPT_OUT_VAR).is_some() {
             return None;
         }
         let exe = std::env::current_exe().ok()?;
@@ -107,7 +107,7 @@ mod platform {
 
     /// Desktop Entry spec: argumento entre aspas escapa `"`, `` ` ``, `$` e `\`; o valor
     /// é string (`\` dobra de novo) e `%` vira `%%` para não ser lido como código de campo.
-    fn quote_exec(path: &str) -> String {
+    pub(crate) fn quote_exec(path: &str) -> String {
         let mut out = String::from("\"");
         for c in path.chars() {
             match c {
@@ -146,3 +146,6 @@ mod platform {
         Ok(Outcome::Skipped("sem atalho de menu nesta plataforma"))
     }
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) use platform::quote_exec;
