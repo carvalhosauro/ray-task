@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4](https://github.com/carvalhosauro/ray-task/compare/v0.1.3...v0.1.4) - 2026-12-23
+
+### Added
+
+- Open the command palette with `Ctrl+K` to search tasks, run commands or capture a new task. Configure an optional global shortcut in Settings on KDE Plasma or Windows.
+- Follow live progress and blockers in the task list. Press `Ctrl+H` to review the history, including Git branches, commits, files and pull requests.
+- Create projects, edit tasks, hand work between agents and see who completed a task with [15 MCP tools](https://github.com/carvalhosauro/ray-task/blob/v0.1.4/docs/agents.md).
+- Connect Claude Code and Codex in WSL2 to the Windows app using [the included setup script](https://github.com/carvalhosauro/ray-task/blob/v0.1.4/docs/agents.md#windows-desktop-with-agents-in-wsl2).
+
+### Upgrading
+
+Close older versions before opening the updated app. The stable app uses its own database and the `ray-task` MCP name. If you used the V4 preview, your preview tasks and the `ray-task-preview` registration stay separate.
+
 ## [0.1.3](https://github.com/carvalhosauro/ray-task/compare/v0.1.2...v0.1.3) - 2026-12-22
 
 ### Added
